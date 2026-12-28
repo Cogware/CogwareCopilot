@@ -9,17 +9,18 @@
 //! ```
 //!
 //! A build tool rather than a runtime loader, so the target does a shift and a
-//! mask and `copilot` keeps an empty dependency table. The cell is sized from
+//! mask and `copilot` keeps an empty dependency table. Each pixel keeps four
+//! bits of how much of it the outline covers, so an edge can be blended;
+//! `--mono` keeps one, for a quarter of the flash. The cell is sized from
 //! the glyphs actually requested rather than from the font's declared ascent
 //! and descent, which reserve space the glyphs do not use — several wasted
-//! rows per cell on a small panel.
-
-mod pack;
+//! rows per cell on a small panel. `--proportional` adds each glyph's own
+//! advance, for a face that is not monospaced.
 
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use ab_glyph::{Font, FontVec, ScaleFont};
+use fontconv::{Settings, pack};
 
 fn main() -> ExitCode {
     match run() {
@@ -37,16 +38,17 @@ fn main() -> ExitCode {
 struct Args {
     input: PathBuf,
     output: PathBuf,
-    size: f32,
-    first: u32,
-    last: u32,
-    threshold: f32,
+    how: Settings,
 }
 
 fn parse_args() -> Result<Args, String> {
     let mut size = 16.0f32;
+    let mut width = 1.0f32;
+    let mut bold = 0u8;
     let mut range = (32u32, 126u32);
     let mut threshold = 0.5f32;
+    let mut depth = pack::Depth::Smooth;
+    let mut proportional = false;
     let mut positional: Vec<PathBuf> = Vec::new();
     let mut it = std::env::args().skip(1);
 
@@ -59,6 +61,22 @@ fn parse_args() -> Result<Args, String> {
                     .parse()
                     .map_err(|_| "--size must be a number")?;
             }
+            "--bold" => {
+                bold = it
+                    .next()
+                    .ok_or("--bold needs a value")?
+                    .parse()
+                    .ok()
+                    .filter(|n| *n <= 8)
+                    .ok_or("--bold must be a whole number of pixels, 0 to 8")?;
+            }
+            "--width" => {
+                width = it
+                    .next()
+                    .ok_or("--width needs a value")?
+                    .parse()
+                    .map_err(|_| "--width must be a number")?;
+            }
             "--range" => {
                 let v = it.next().ok_or("--range needs a value, e.g. 32-126")?;
                 let (a, b) = v.split_once('-').ok_or("--range must look like 32-126")?;
@@ -67,8 +85,11 @@ fn parse_args() -> Result<Args, String> {
                     b.parse().map_err(|_| "--range end must be a number")?,
                 );
             }
-            // Coverage below this becomes background. Lower keeps more of a
-            // thin stroke at small sizes, at the cost of a fuzzier edge.
+            "--mono" => depth = pack::Depth::Mono,
+            "--proportional" => proportional = true,
+            // Coverage below this is background wherever the text is drawn
+            // without blending. Lower keeps more of a thin stroke at small
+            // sizes, at the cost of a fuzzier edge.
             "--threshold" => {
                 threshold = it
                     .next()
@@ -87,24 +108,50 @@ fn parse_args() -> Result<Args, String> {
     if range.0 > range.1 {
         return Err("--range start is after its end".into());
     }
+    if !(0.25..=4.0).contains(&width) {
+        return Err("--width must be between 0.25 and 4".into());
+    }
     if !(0.0..=1.0).contains(&threshold) {
         return Err("--threshold must be between 0 and 1".into());
+    }
+    if proportional && depth == pack::Depth::Mono {
+        return Err(
+            "--proportional atlases carry coverage; it cannot be combined with --mono".into(),
+        );
     }
     Ok(Args {
         input: positional[0].clone(),
         output: positional[1].clone(),
-        size,
-        first: range.0,
-        last: range.1,
-        threshold,
+        how: Settings {
+            size,
+            width,
+            bold,
+            first: range.0,
+            last: range.1,
+            threshold,
+            depth,
+            proportional,
+        },
     })
 }
 
 fn usage() -> String {
-    "usage: fontconv [--size N] [--range A-B] [--threshold F] <in.ttf> <out.cpfn>\n\
+    "usage: fontconv [--size N] [--width F] [--bold N] [--range A-B] [--threshold F] [--mono | --proportional]\n\
+     \x20               <in.ttf> <out.cpfn>\n\
      \n  --size       pixel size to rasterise at (default 16)\
-     \n  --range      inclusive codepoint range (default 32-126, printable ASCII)\
-     \n  --threshold  coverage above which a pixel is ink, 0..1 (default 0.5)"
+     \n  --width      how wide the glyphs are for their height, 0.25..4 (default 1):\
+     \n               0.7 for a condensed face, 1.3 for an extended one\
+     \n  --bold       thicken every stroke by this many pixels, 0..8 (default 0),\
+     \n               for a face that has no bold cut\
+     \n  --range      inclusive codepoint range (default 32-126, printable ASCII);\
+     \n               32-189 adds the middle dot, the degree sign and one half\
+     \n  --threshold  coverage above which a pixel is ink where text is drawn\
+     \n               without antialiasing, 0..1 (default 0.5)\
+     \n  --mono       one bit a pixel instead of four: a quarter of the size,\
+     \n               and text that cannot be antialiased at scale 1\
+     \n  --proportional  give each glyph the advance the font gives it, for a\
+     \n               face that is not monospaced; the cell may then be up to\
+     \n               64 pixels wide instead of 32"
         .into()
 }
 
@@ -112,103 +159,31 @@ fn run() -> Result<String, String> {
     let args = parse_args()?;
     let bytes = std::fs::read(&args.input)
         .map_err(|e| format!("cannot read {}: {e}", args.input.display()))?;
-    let font = FontVec::try_from_vec(bytes).map_err(|_| "not a font this build can read")?;
-    let scaled = font.as_scaled(args.size);
-
-    let chars: Vec<char> = (args.first..=args.last)
-        .filter_map(char::from_u32)
-        .collect();
-    if chars.is_empty() {
-        return Err("the requested range contains no characters".into());
-    }
-
-    // First pass: measure. The cell has to hold every glyph in the range, and
-    // that is not knowable until all of them have been outlined.
-    let mut min_x = i32::MAX;
-    let mut min_y = i32::MAX;
-    let mut max_x = i32::MIN;
-    let mut max_y = i32::MIN;
-    let mut any = false;
-    for ch in &chars {
-        let g = scaled.scaled_glyph(*ch);
-        if let Some(outline) = font.outline_glyph(g) {
-            let b = outline.px_bounds();
-            min_x = min_x.min(b.min.x.floor() as i32);
-            min_y = min_y.min(b.min.y.floor() as i32);
-            max_x = max_x.max(b.max.x.ceil() as i32);
-            max_y = max_y.max(b.max.y.ceil() as i32);
-            any = true;
-        }
-    }
-    if !any {
-        return Err("no glyph in the range has an outline".into());
-    }
-
-    let cell_w = (max_x - min_x).clamp(1, 32) as u8;
-    let cell_h = (max_y - min_y).clamp(1, 64) as u8;
-
-    // Second pass: rasterise into the cell that was just measured.
-    let mut glyphs: Vec<Vec<bool>> = Vec::with_capacity(chars.len());
-    let mut clipped = 0usize;
-    for ch in &chars {
-        let mut cell = vec![false; cell_w as usize * cell_h as usize];
-        let g = scaled.scaled_glyph(*ch);
-        if let Some(outline) = font.outline_glyph(g) {
-            let b = outline.px_bounds();
-            let ox = b.min.x.floor() as i32 - min_x;
-            let oy = b.min.y.floor() as i32 - min_y;
-            let mut lost = false;
-            outline.draw(|gx, gy, coverage| {
-                let x = ox + gx as i32;
-                let y = oy + gy as i32;
-                if x < 0 || y < 0 || x >= cell_w as i32 || y >= cell_h as i32 {
-                    // A glyph that will not fit is reported rather than
-                    // silently cropped: a clipped descender is the kind of
-                    // thing nobody notices until it ships.
-                    if coverage >= args.threshold {
-                        lost = true;
-                    }
-                    return;
-                }
-                if coverage >= args.threshold
-                    && let Some(slot) = cell.get_mut(y as usize * cell_w as usize + x as usize)
-                {
-                    *slot = true;
-                }
-            });
-            if lost {
-                clipped += 1;
-            }
-        }
-        glyphs.push(cell);
-    }
-
-    // The advance a monospace face declares, falling back to the cell width
-    // plus a pixel of tracking when the font does not say.
-    let advance = {
-        let a = scaled.h_advance(font.glyph_id('0')).round() as i32;
-        if a > 0 { a } else { i32::from(cell_w) + 1 }
-    }
-    .clamp(1, 255) as u8;
-    let line_height = (i32::from(cell_h) + 2).clamp(1, 255) as u8;
-
-    let atlas = pack::write_atlas(cell_w, cell_h, advance, line_height, args.first, &glyphs)
-        .map_err(|e| format!("cannot pack the atlas: {e:?}"))?;
-    std::fs::write(&args.output, &atlas)
+    let atlas = fontconv::convert(&bytes, &args.how).map_err(|e| e.to_string())?;
+    std::fs::write(&args.output, &atlas.bytes)
         .map_err(|e| format!("cannot write {}: {e}", args.output.display()))?;
 
-    let warn = if clipped > 0 {
-        format!("  ({clipped} glyphs did not fit the cell and were cropped)")
+    let warn = if atlas.clipped > 0 {
+        format!(
+            "  ({} glyphs did not fit the cell and were cropped)",
+            atlas.clipped
+        )
     } else {
         String::new()
     };
     Ok(format!(
-        "{}: {} glyphs, {}x{} cell, advance {}, {} bytes{warn}",
+        "{}: {} glyphs, {}x{} cell, {} {}, line height {}, {} bytes{warn}",
         args.output.display(),
-        glyphs.len(),
-        cell_w,
-        cell_h,
-        advance,
-        atlas.len(),
+        atlas.glyphs,
+        atlas.cell.0,
+        atlas.cell.1,
+        if args.how.proportional {
+            "proportional, default advance"
+        } else {
+            "advance"
+        },
+        atlas.advance,
+        atlas.line_height,
+        atlas.bytes.len(),
     ))
 }

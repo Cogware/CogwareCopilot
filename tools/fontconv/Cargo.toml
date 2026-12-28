@@ -1,5 +1,6 @@
 # Host-side build tool: converts a TTF into the bitmap atlas `copilot::font`
-# reads. Never linked into a target build, and never a dependency of `copilot`.
+# reads, as a command and as the library the editor cuts a label's atlas
+# with. Never linked into a target build, and never a dependency of `copilot`.
 #
 # `ab_glyph` is the one dependency and the reason this crate exists separately:
 # parsing TrueType outlines and rasterising them is a real body of work, it only
