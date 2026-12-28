@@ -2,29 +2,18 @@
 //! Drawing primitives, and the one place clipping happens.
 //!
 //! Every function here clips against the surface first and then emits spans
-//! that are guaranteed in bounds. That is what a [`Surface`] implementation is
-//! promised, and it is why the inner loops need no bounds checks and no
-//! `unsafe` to avoid them — there is nothing left to check.
-//!
-//! # Why the clip is a separate step and not folded into each primitive
-//!
-//! Folding it in means every primitive repeats the same four comparisons and
-//! gets a chance to get one of them wrong. Doing it once, in [`clip`], means a
-//! bug in the clip is a bug in one place, and the primitives below it read as
-//! the geometry they actually are.
-//!
-//! It is also where the acceleration hooks are offered: each primitive clips,
-//! asks the surface whether it would rather draw the whole thing, and
-//! rasterises only when the answer is no. [`super::picture`] does the same for
-//! images.
+//! that are guaranteed in bounds, which is what a [`Surface`] implementation
+//! is promised and why the inner loops need no bounds checks and no `unsafe`.
+//! The clip is one step, [`clip`], rather than four comparisons repeated in
+//! every primitive, so a bug in it is a bug in one place. Each primitive then
+//! offers the whole shape to the surface and rasterises only when it declines.
 
 use crate::{Color, Rect, Surface};
 
 /// Intersect `rect` with the drawable area of `surface`.
 ///
-/// Returns `None` when nothing of `rect` is on screen, which every primitive
-/// treats as "draw nothing" rather than as an error: a widget scrolled off the
-/// edge is normal, not exceptional.
+/// `None` when nothing of `rect` is on screen, which is "draw nothing"
+/// rather than an error: a widget scrolled off the edge is normal.
 #[must_use]
 pub fn clip<S: Surface + ?Sized>(surface: &S, rect: Rect) -> Option<Rect> {
     let size = surface.size();
@@ -56,10 +45,8 @@ pub fn fill_rect<S: Surface + ?Sized>(surface: &mut S, rect: Rect, color: Color)
 
 /// Draw a one-pixel outline just inside `rect`.
 ///
-/// The four edges are emitted as separate spans with the horizontal ones full
-/// width and the vertical ones shortened, so no pixel is written twice. That
-/// matters less for correctness than for a surface whose `fill_span` is a bus
-/// transaction rather than a memory write.
+/// The horizontal edges are full width and the vertical ones shortened, so
+/// no pixel is written twice on a surface where a span is a bus transaction.
 pub fn stroke_rect<S: Surface + ?Sized>(surface: &mut S, rect: Rect, color: Color) {
     if color.is_transparent() || rect.is_empty() {
         return;

@@ -1,4 +1,4 @@
-# The core crate. Rule 1 holds it to `core`, `alloc`, and one dependency:
+# The core crate. It is held to `core`, `alloc`, and one dependency:
 # `cogware-can`, the gauge specification. It is here rather than behind a
 # bridge crate because a scene names gauges, and a parser that can reject
 # `"gauge": "RMP"` is worth more than a toolkit that renders it as a blank.

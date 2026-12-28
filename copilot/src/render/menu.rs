@@ -6,127 +6,105 @@
 //! are the two states a driver has to tell apart: one says up and down move
 //! the cursor, the other says they change the number.
 
-use crate::menu::{Item, ItemKind, Menu};
+use core::fmt::Write;
+
+use crate::menu::rows::Rows;
+use crate::menu::{ItemKind, Menu};
 use crate::widget::{Align, VAlign};
 use crate::{Color, Rect, Surface};
 
-use super::draw::draw_text;
+use super::draw::{TextBuf, draw_text};
 use super::{Resources, fill_rect};
 
-/// Rows of blank space above the first item, for the title.
-const TITLE_ROWS: i32 = 2;
-
-/// Draw `menu` inside `at`, clipped to `clip`.
-#[allow(clippy::too_many_arguments)] // Three colours, a scale and two rects.
+/// Draw `menu` as `rows` lays it out, clipped to `clip`. `inks` are the
+/// colours of a resting row, the selected one, and the one being edited.
+#[allow(clippy::too_many_arguments)] // The menu, where it goes and how it is inked.
 pub fn menu<S: Surface + ?Sized>(
     surface: &mut S,
     menu: &Menu,
-    at: Rect,
+    rows: &Rows,
     clip: Rect,
     res: Resources<'_>,
-    color: Color,
-    selected: Color,
-    editing: Color,
+    inks: [Color; 3],
     scale: u8,
+    antialias: bool,
 ) {
-    let row_h = i32::from(res.font.cell_h) * i32::from(scale.max(1)) + i32::from(scale.max(1)) * 2;
-    if row_h <= 0 || at.is_empty() {
-        return;
-    }
+    let [color, selected, editing] = inks;
+    let text = |surface: &mut S, text: &str, ink: Color, at: Rect, align: Align| {
+        draw_text(
+            surface,
+            text,
+            ink,
+            at,
+            clip,
+            res.font,
+            scale,
+            align,
+            VAlign::Middle,
+            antialias,
+        );
+    };
+    text(surface, &menu.title, selected, rows.title(), Align::Center);
 
-    let title = Rect::new(at.left(), at.top(), at.size.w, row_h as u32);
-    draw_text(
-        surface,
-        &menu.title,
-        selected,
-        title,
-        clip,
-        res.font,
-        scale,
-        Align::Center,
-        VAlign::Middle,
-    );
-
-    // Which item goes at the top. A menu built from the bus spec's settings
-    // has more rows than any box on a dashboard panel, and the count grows
-    // with the spec, so the scene cannot be made big enough to hold it -- the
-    // window has to move instead.
-    let first = first_row(
-        menu.items().len(),
-        menu.selected(),
-        rows_that_fit(at, row_h),
-    );
-
-    for (i, item) in menu.items().iter().enumerate().skip(first) {
-        let y = at.top() + ((i - first) as i32 + TITLE_ROWS) * row_h;
-        // Stop at the bottom of the widget rather than drawing past it.
-        if y + row_h > at.bottom() {
+    for (i, row) in rows.shown() {
+        let Some(item) = menu.items().get(i) else {
             break;
-        }
+        };
         let is_here = menu.selected() == Some(i);
         let ink = match (is_here, menu.editing()) {
             (true, true) => editing,
             (true, false) => selected,
             _ => color,
         };
-        let row = Rect::new(at.left(), y, at.size.w, row_h as u32);
 
         // The selected row gets a bar behind it as well as a colour, so it
         // reads at a glance from a driver's seat rather than on inspection.
         if is_here && let Some(area) = row.intersection(clip) {
             fill_rect(surface, area, dim(ink));
         }
+        text(surface, &item.label, ink, inset(row, scale), Align::Left);
 
-        draw_text(
-            surface,
-            &item.label,
-            ink,
-            inset(row, scale),
-            clip,
-            res.font,
-            scale,
-            Align::Left,
-            VAlign::Middle,
-        );
-        draw_text(
-            surface,
-            &shown(item),
-            ink,
-            inset(row, scale),
-            clip,
-            res.font,
-            scale,
-            Align::Right,
-            VAlign::Middle,
-        );
+        // Formatted on the stack: this runs for every row of every frame the
+        // menu is repainted in.
+        let mut number = TextBuf::new();
+        let value = match &item.kind {
+            ItemKind::Number { value, .. } => {
+                // An `f32` with no fraction always fits; a unit too long to
+                // follow it is cut short, not allowed to fail the row.
+                let _ = write!(number, "{value:.0}");
+                // The built-in face is ASCII, and a degree sign it cannot
+                // draw would leave a hole between the number and its unit.
+                for (i, c) in item.unit.chars().filter(char::is_ascii).enumerate() {
+                    let _ = write!(number, "{}{c}", if i == 0 { " " } else { "" });
+                }
+                number.as_str()
+            }
+            ItemKind::Choice { .. } => item.shown().unwrap_or(""),
+            ItemKind::Action { .. } => "",
+        };
+        if !rows.steppers() || matches!(item.kind, ItemKind::Action { .. }) {
+            text(surface, value, ink, inset(row, scale), Align::Right);
+            continue;
+        }
+        let [minus, middle, plus] = rows.controls(row);
+        for (button, sign) in [(minus, "-"), (plus, "+")] {
+            let pad = i32::from(scale.max(1)) * 2;
+            let face = Rect::new(
+                button.left() + pad,
+                button.top() + pad,
+                button.size.w.saturating_sub(pad as u32 * 2),
+                button.size.h.saturating_sub(pad as u32 * 2),
+            );
+            // Stronger than the bar behind a selected row, or the two
+            // boxes would vanish into it.
+            let strong = Color::rgba(selected.r / 3, selected.g / 3, selected.b / 3, selected.a);
+            if let Some(area) = face.intersection(clip) {
+                fill_rect(surface, area, strong);
+            }
+            text(surface, sign, selected, button, Align::Center);
+        }
+        text(surface, value, ink, middle, Align::Center);
     }
-}
-
-/// How many item rows fit in `at`, after the title has taken its own.
-fn rows_that_fit(at: Rect, row_h: i32) -> usize {
-    if row_h <= 0 {
-        return 0;
-    }
-    let rows = at.size.h as i32 / row_h - TITLE_ROWS;
-    rows.max(0) as usize
-}
-
-/// Which item to draw at the top, so the selected one is always on the screen.
-///
-/// Worked out from the selection alone rather than remembered between frames:
-/// the renderer holds no state, and a scroll position that lived somewhere
-/// would have to be invalidated every time the menu changed under it.
-///
-/// The selection is kept near the middle where it can be, so thumbing a stalk
-/// scrolls the same going up as going down. The alternative -- paging only
-/// when the selection falls off an edge -- jumps a whole screenful at the
-/// boundary and reads as a glitch rather than as a scroll.
-fn first_row(len: usize, selected: Option<usize>, rows: usize) -> usize {
-    let (Some(sel), true) = (selected, rows > 0) else {
-        return 0;
-    };
-    // A menu that fits never scrolls, which is every menu written by hand.
-    sel.saturating_sub(rows / 2).min(len.saturating_sub(rows))
 }
 
 /// One character of air at each end of a row.
@@ -139,19 +117,6 @@ fn inset(row: Rect, scale: u8) -> Rect {
 /// A quarter-strength version of `c`, for the bar behind the selected row.
 fn dim(c: Color) -> Color {
     Color::rgba(c.r / 4, c.g / 4, c.b / 4, c.a)
-}
-
-/// What an item reads on the right-hand side.
-///
-/// An edited item is wrapped in markers, which is what says *this* is the
-/// value the buttons are moving.
-fn shown(item: &Item) -> alloc::string::String {
-    use alloc::format;
-    match &item.kind {
-        ItemKind::Number { value, .. } => format!("{value:.0}"),
-        ItemKind::Choice { .. } => item.shown().unwrap_or("").into(),
-        ItemKind::Action { .. } => alloc::string::String::new(),
-    }
 }
 
 #[cfg(test)]
@@ -187,18 +152,15 @@ mod tests {
             anims: &anims,
             font: &font,
             menus: &[],
+            fonts: &[],
         };
-        menu(
-            &mut s,
-            m,
-            AT,
-            AT,
-            res,
+        let rows = Rows::of(m, AT, &font, 2, 0, false);
+        let inks = [
             Color::rgb(100, 100, 100),
             Color::WHITE,
             Color::rgb(255, 176, 0),
-            2,
-        );
+        ];
+        menu(&mut s, m, &rows, AT, res, inks, 2, false);
         s
     }
 
@@ -213,8 +175,12 @@ mod tests {
 
     #[test]
     fn a_menu_draws_its_title_and_its_items() {
-        let s = render(&built());
-        assert!(ink(&s) > 0, "nothing was drawn at all");
+        let title_only = ink(&render(&Menu::new("display", "DISPLAY")));
+        assert!(title_only > 0, "the title drew nothing");
+        assert!(
+            ink(&render(&built())) > title_only,
+            "two items added no ink to the title's"
+        );
     }
 
     #[test]
@@ -265,19 +231,12 @@ mod tests {
             anims: &anims,
             font: &font,
             menus: &[],
+            fonts: &[],
         };
         // A clip larger than the widget: nothing outside `at` may be painted.
-        menu(
-            &mut s,
-            &m,
-            Rect::new(0, 0, 200, 60),
-            AT,
-            res,
-            Color::WHITE,
-            Color::WHITE,
-            Color::WHITE,
-            2,
-        );
+        let rows = Rows::of(&m, Rect::new(0, 0, 200, 60), &font, 2, 0, false);
+        menu(&mut s, &m, &rows, AT, res, [Color::WHITE; 3], 2, false);
+        assert!(ink(&s) > 0, "nothing was drawn, so nothing was confined");
         let stride = s.stride();
         let below = &s.pixels()[60 * stride..];
         assert!(
@@ -288,11 +247,15 @@ mod tests {
 
     #[test]
     fn an_empty_menu_draws_only_its_title() {
-        let empty = render(&Menu::new("e", "EMPTY"));
-        assert!(ink(&empty) > 0, "the title should still draw");
+        let empty = ink(&render(&Menu::new("e", "EMPTY")));
+        assert!(empty > 0, "the title should still draw");
+        let mut one = Menu::new("e", "EMPTY");
+        one.push(Item::action("a", "Row"));
+        assert!(
+            empty < ink(&render(&one)),
+            "an empty menu drew as much as one with a row"
+        );
     }
-
-    // --- a menu longer than its box ---
 
     /// A menu of `n` items, with the cursor moved down to `sel`.
     fn long(n: usize, sel: usize) -> Menu {
@@ -311,59 +274,6 @@ mod tests {
             m.press(Button::Down);
         }
         m
-    }
-
-    #[test]
-    fn a_menu_that_fits_its_box_never_scrolls() {
-        // Every menu written by hand, and the behaviour every scene that
-        // predates the settings table relies on.
-        for sel in 0..4 {
-            assert_eq!(first_row(4, Some(sel), 9), 0, "{sel}");
-        }
-        assert_eq!(first_row(4, Some(3), 4), 0, "exactly full");
-    }
-
-    #[test]
-    fn a_menu_longer_than_its_box_keeps_the_cursor_on_the_screen() {
-        // The case the bus spec's settings table creates: seventeen rows, and
-        // no box on a 480x480 panel holds them.
-        let rows = 9;
-        let len = 17;
-        for sel in 0..len {
-            let first = first_row(len, Some(sel), rows);
-            assert!(first <= sel, "row {sel} scrolled off the top");
-            assert!(sel < first + rows, "row {sel} scrolled off the bottom");
-            assert!(first + rows <= len, "scrolled past the last item");
-        }
-    }
-
-    #[test]
-    fn the_window_moves_the_same_going_up_as_going_down() {
-        // Paging only when the cursor falls off an edge jumps a screenful at
-        // the boundary and reads as a glitch. Stepping one row moves the
-        // window at most one row.
-        let (len, rows) = (17, 9);
-        for sel in 1..len {
-            let before = first_row(len, Some(sel - 1), rows);
-            let after = first_row(len, Some(sel), rows);
-            assert!(after.abs_diff(before) <= 1, "{sel}: {before} -> {after}");
-        }
-    }
-
-    #[test]
-    fn the_last_screenful_is_full_rather_than_half_empty() {
-        // Scrolling to keep the cursor centred past the end would leave a
-        // menu with blank rows under its last item.
-        assert_eq!(first_row(17, Some(16), 9), 8);
-        assert_eq!(first_row(17, Some(13), 9), 8);
-    }
-
-    #[test]
-    fn a_box_with_no_room_for_a_row_draws_from_the_top_rather_than_dividing() {
-        assert_eq!(first_row(17, Some(9), 0), 0);
-        assert_eq!(first_row(0, None, 9), 0, "an empty menu");
-        assert_eq!(rows_that_fit(Rect::new(0, 0, 10, 1), 20), 0);
-        assert_eq!(rows_that_fit(Rect::new(0, 0, 10, 100), 0), 0, "no divide");
     }
 
     #[test]

@@ -5,20 +5,17 @@
 //! Unlike the update notice next door, this is shown on a working display,
 //! after the fact, with nothing left to go wrong. So it is a band across the
 //! middle rather than the whole panel: a driver who has just been given their
-//! car back should not have the gauges taken away to be told so. It clears
-//! itself after a while, because a message about something that is already
-//! over must not become part of the dashboard.
-//!
-//! It lives here rather than in a firmware because any display on the bus can
-//! be given an image it cannot run, and they should all say the same thing
-//! about it.
+//! car back should not have the gauges taken away to be told so. It lives
+//! here rather than in a firmware so every display on the bus says the same
+//! thing about an image it could not run.
 
 use super::draw::draw_text;
+use super::raster::fill_rect;
+use crate::Rect;
 use crate::color::Color;
 use crate::font::Font;
 use crate::surface::Surface;
 use crate::widget::{Align, VAlign};
-use crate::Rect;
 
 /// The ground the band sits on.
 const GROUND: Color = Color::rgb(16, 12, 10);
@@ -30,7 +27,7 @@ const WARN: Color = Color::rgb(255, 176, 64);
 /// The two lines under it.
 const INK: Color = Color::rgb(235, 240, 248);
 
-/// Fraction of the panel's height the band covers.
+/// The band covers two of this many parts of the panel's height.
 const BAND: u32 = 5;
 
 /// Draw the notice across the middle of `at`.
@@ -55,11 +52,9 @@ pub fn overlay<S: Surface + ?Sized>(surface: &mut S, at: Rect, font: &Font<'_>) 
     let band_h = (h * 2 / BAND).max(wanted).min(h);
     let band_y = at.origin.y + ((h - band_h) / 2) as i32;
 
-    for row in 0..band_h as i32 {
-        surface.fill_span(x0, band_y + row, w, GROUND);
-    }
+    fill_rect(surface, Rect::new(x0, band_y, w, band_h), GROUND);
     for row in [0, band_h as i32 - 1] {
-        surface.fill_span(x0, band_y + row, w, EDGE);
+        fill_rect(surface, Rect::new(x0, band_y + row, w, 1), EDGE);
     }
 
     let line = |surface: &mut S, text: &str, colour: Color, scale: u8, y: i32| {
@@ -74,6 +69,9 @@ pub fn overlay<S: Surface + ?Sized>(surface: &mut S, at: Rect, font: &Font<'_>) 
             scale,
             Align::Center,
             VAlign::Top,
+            // Smoothed always: there is no scene here to ask, and this is
+            // the small font at several times its size.
+            true,
         );
     };
 
@@ -104,6 +102,16 @@ mod tests {
     use crate::geom::Size;
     use crate::surface::PixelFormat;
     use crate::surface_mem::MemorySurface;
+
+    #[test]
+    fn a_notice_larger_than_the_surface_is_clipped_to_it() {
+        let (mut s, at) = crate::render::update::tests::overhung();
+        overlay(&mut s, at, &default_font());
+        assert!(
+            crate::render::update::tests::count(&s.0, GROUND) > 0,
+            "the band was not drawn"
+        );
+    }
 
     fn drawn(w: u32, h: u32) -> MemorySurface {
         let mut s = MemorySurface::new(Size { w, h }, PixelFormat::Bgrx8888);
@@ -167,7 +175,7 @@ mod tests {
         let s = drawn(w, h);
         let (first, last) = band_rows(&s, w, h);
         assert!(first < last, "nothing was drawn");
-        assert!(last < h, "the band ran off the panel");
+        assert!(first > 0 && last < h - 1, "the band reached an edge");
     }
 
     #[test]

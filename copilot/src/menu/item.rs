@@ -56,6 +56,8 @@ pub struct Item {
     pub label: String,
     /// What it changes.
     pub kind: ItemKind,
+    /// What a number is counted in, drawn after it; empty for none.
+    pub unit: String,
 }
 
 impl Item {
@@ -75,6 +77,7 @@ impl Item {
         Self {
             name: name.into(),
             label: label.into(),
+            unit: String::new(),
             kind: ItemKind::Number {
                 value: clamp(value, min, max),
                 min,
@@ -103,6 +106,7 @@ impl Item {
         Self {
             name: name.into(),
             label: label.into(),
+            unit: String::new(),
             kind: ItemKind::Choice { index, options },
         }
     }
@@ -113,6 +117,7 @@ impl Item {
         Self {
             name: name.into(),
             label: label.into(),
+            unit: String::new(),
             kind: ItemKind::Action { fired: false },
         }
     }

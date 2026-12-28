@@ -2,9 +2,8 @@
 //! Finding the widget under a point.
 //!
 //! Used by the editor to turn a click on the preview into a selection, and
-//! available to any consumer that wants touch input. It walks the tree in
-//! reverse paint order, because the widget a person means is the one they can
-//! see -- the topmost, not the first.
+//! by touch input. It walks the tree in reverse paint order, because the
+//! widget a person means is the one they can see: the topmost, not the first.
 
 use crate::Point;
 
@@ -12,15 +11,15 @@ use super::{NodeId, ROOT, Tree};
 
 /// The topmost widget whose rectangle contains `point`, in screen coordinates.
 ///
-/// Returns `None` if nothing is hit. ROOT itself is never returned - it is
-/// the whole canvas and hitting it means "nothing was clicked".
+/// ROOT is never returned: it is the whole canvas, and hitting it means
+/// nothing was hit.
 pub fn hit_test(tree: &Tree, point: Point) -> Option<NodeId> {
     hit_test_inner(tree, ROOT, point, 0)
 }
 
 fn hit_test_inner(tree: &Tree, id: NodeId, point: Point, depth: u32) -> Option<NodeId> {
-    // Bounded recursion prevents stack overflow on corrupt/cyclic trees.
-    if depth > 64 {
+    // A corrupt or cyclic tree must not overflow the stack.
+    if depth > super::MAX_DEPTH {
         return None;
     }
 
@@ -35,8 +34,8 @@ fn hit_test_inner(tree: &Tree, id: NodeId, point: Point, depth: u32) -> Option<N
         return None;
     }
 
-    // Children are drawn in order, so later children are on top.
-    // Children are checked before the parent because a child is on top of its parent.
+    // Later children paint over earlier ones, and every child over its
+    // parent, so the search runs in reverse paint order.
     for &child_id in node.children.iter().rev() {
         if let Some(hit) = hit_test_inner(tree, child_id, point, depth + 1) {
             return Some(hit);
@@ -69,6 +68,7 @@ mod tests {
             },
             visible: true,
             antialias: None,
+            lean: 0,
             name: None,
             children: Vec::new(),
             parent: None,
@@ -80,17 +80,12 @@ mod tests {
     }
 
     #[test]
-    fn nothing_is_hit_in_an_empty_tree() {
-        let t = Tree::new(Rect::new(0, 0, 100, 100));
-        assert_eq!(hit_test(&t, at(50, 50)), None);
-    }
-
-    #[test]
     fn the_root_is_never_returned() {
         // Hitting the canvas means "nothing was clicked", not "you selected
         // the whole scene".
         let t = Tree::new(Rect::new(0, 0, 100, 100));
         assert_eq!(hit_test(&t, at(1, 1)), None);
+        assert_eq!(hit_test(&t, at(50, 50)), None);
     }
 
     #[test]
@@ -172,9 +167,14 @@ mod tests {
     fn a_very_deep_tree_terminates() {
         let mut t = Tree::new(Rect::new(0, 0, 200, 200));
         let mut p = ROOT;
+        let mut nested = Vec::new();
         for _ in 0..200 {
             p = t.push(p, panel(0, 0, 100, 100)).unwrap();
+            nested.push(p);
         }
-        let _ = hit_test(&t, at(5, 5));
+        // The walk gives up below the depth a scene can be built to, so the
+        // deepest node it answers with is the last one inside that.
+        let deepest = nested[crate::widget::MAX_DEPTH as usize - 1];
+        assert_eq!(hit_test(&t, at(5, 5)), Some(deepest));
     }
 }

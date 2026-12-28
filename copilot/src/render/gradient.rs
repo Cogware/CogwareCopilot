@@ -14,11 +14,17 @@ use crate::{Color, Rect, Surface};
 /// Integer throughout: the core crate has no floats to reach for, and a
 /// gradient down a 1080-pixel panel needs a thousand of these per frame.
 pub(crate) fn mix(a: Color, b: Color, num: i32, den: i32) -> Color {
+    mix_wide(a, b, i64::from(num), i64::from(den))
+}
+
+/// [`mix`] over a ramp of any length a rectangle can have: 255 times a span
+/// past eight million pixels no longer fits an `i32`.
+fn mix_wide(a: Color, b: Color, num: i64, den: i64) -> Color {
     let den = den.max(1);
     let num = num.clamp(0, den);
     let lerp = |x: u8, y: u8| -> u8 {
-        let x = i32::from(x);
-        let y = i32::from(y);
+        let x = i64::from(x);
+        let y = i64::from(y);
         // Rounded rather than truncated: over a long ramp, truncation biases
         // every step towards the starting colour and the far end never quite
         // arrives.
@@ -64,17 +70,17 @@ pub fn gradient<S: Surface + ?Sized>(
     // one, and a gradient recomputed over the damage rectangle would restart
     // its ramp at the edge of whatever happened to be dirty.
     if vertical {
-        let span = (at.size.h as i32 - 1).max(1);
+        let span = i64::from(at.size.h) - 1;
         for y in area.top()..area.bottom() {
-            let c = mix(from, to, y - at.top(), span);
+            let c = mix_wide(from, to, i64::from(y) - i64::from(at.top()), span);
             if !c.is_transparent() {
                 surface.fill_span(area.left(), y, area.size.w, c);
             }
         }
     } else {
-        let span = (at.size.w as i32 - 1).max(1);
+        let span = i64::from(at.size.w) - 1;
         for x in area.left()..area.right() {
-            let c = mix(from, to, x - at.left(), span);
+            let c = mix_wide(from, to, i64::from(x) - i64::from(at.left()), span);
             if !c.is_transparent() {
                 for y in area.top()..area.bottom() {
                     surface.fill_span(x, y, 1, c);
@@ -147,8 +153,8 @@ mod tests {
         // every step towards the start and the far end never quite arrives.
         let mut s = surf();
         gradient(&mut s, FULL, FULL, BLACK, WHITE, true);
-        let mid = px(&s, 0, 16)[0];
-        assert!((110..=145).contains(&mid), "the midpoint was {mid}");
+        // Row 16 of 0..=31 is 255 * 16 / 31 = 131.6, which truncates to 131.
+        assert_eq!(px(&s, 0, 16), [132, 132, 132]);
     }
 
     #[test]
@@ -183,8 +189,12 @@ mod tests {
     #[test]
     fn a_one_pixel_ramp_does_not_divide_by_zero() {
         let mut s = surf();
-        gradient(&mut s, Rect::new(0, 0, 1, 1), FULL, BLACK, WHITE, true);
-        gradient(&mut s, Rect::new(2, 2, 1, 1), FULL, BLACK, WHITE, false);
+        gradient(&mut s, Rect::new(0, 0, 1, 1), FULL, WHITE, BLACK, true);
+        gradient(&mut s, Rect::new(2, 2, 1, 1), FULL, WHITE, BLACK, false);
+        // A ramp with nowhere to go is all start.
+        assert_eq!(px(&s, 0, 0), [255, 255, 255]);
+        assert_eq!(px(&s, 2, 2), [255, 255, 255]);
+        assert_eq!(px(&s, 1, 1), [0, 0, 0], "it painted outside its pixel");
     }
 
     #[test]
@@ -222,15 +232,23 @@ mod tests {
 
     #[test]
     fn an_enormous_box_does_not_overflow() {
+        // The screen is rows 100 to 131 of a ramp four thousand million rows
+        // tall, which is still its start colour.
         let mut s = surf();
         gradient(
             &mut s,
             Rect::new(-100, -100, u32::MAX, u32::MAX),
             FULL,
-            BLACK,
             WHITE,
+            BLACK,
             true,
         );
+        assert_eq!(px(&s, 0, 0), [255, 255, 255]);
+        assert_eq!(px(&s, 31, 31), [255, 255, 255]);
+
+        // And here it starts 2^30 columns into one 2^32 wide: a quarter of
+        // the way, so 255 / 4 = 63.75.
+        let mut s = surf();
         gradient(
             &mut s,
             Rect::new(i32::MIN / 2, 0, u32::MAX, 32),
@@ -239,5 +257,23 @@ mod tests {
             WHITE,
             false,
         );
+        assert_eq!(px(&s, 0, 0), [64, 64, 64]);
+    }
+
+    #[test]
+    fn a_box_millions_of_rows_tall_still_ramps() {
+        // Thirty-one rows into twenty million is 255 * (1 - 31 / 2e7), which
+        // is still 255 to the nearest count.
+        let mut s = surf();
+        gradient(
+            &mut s,
+            Rect::new(0, 0, 32, 20_000_000),
+            FULL,
+            WHITE,
+            BLACK,
+            true,
+        );
+        assert_eq!(px(&s, 0, 0), [255, 255, 255]);
+        assert_eq!(px(&s, 0, 31), [255, 255, 255]);
     }
 }

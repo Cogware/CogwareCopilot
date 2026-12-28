@@ -13,12 +13,8 @@ use super::raster::clip;
 
 /// Blit `src`, a `width`-pixel-wide RGBA image, with its top-left at `at`.
 ///
-/// Rows are copied whole where the image is fully on screen and sliced where
-/// it is not, so a partly off-screen image costs only the pixels that land.
-///
-/// `src` shorter than `width * height` draws only the rows it can supply,
-/// which makes a truncated decode degrade to a partial image rather than to a
-/// panic.
+/// A partly off-screen image costs only the pixels that land, and a `src`
+/// shorter than its size claims draws only the rows it can supply.
 pub fn blit<S: Surface + ?Sized>(surface: &mut S, at: Rect, src: &[Color], width: u32) {
     if width == 0 {
         return;
@@ -284,9 +280,8 @@ mod tests {
 
     #[test]
     fn scaling_without_allocating_lands_the_same_pixels_as_scaling_with() {
-        // The change this test exists to protect is a performance one, and a
-        // performance change that alters a pixel is a bug. Every ratio: up,
-        // down, and neither.
+        // Resampling a chunk at a time is only a saving if it alters no
+        // pixel. Every ratio: up, down, and neither.
         for (dw, dh) in [(8, 8), (16, 12), (3, 5), (17, 1), (1, 17), (32, 32)] {
             let dst = Rect::new(2, 3, dw, dh);
             let src = ramp(8, 8);
@@ -394,10 +389,10 @@ mod tests {
 
     #[test]
     fn an_image_is_confined_to_the_damage_rectangle() {
-        // It was not, and that is a real bug rather than wasted work: the
-        // compositor walks the whole tree once per damage rectangle, so pixels
-        // painted outside the current one overwrite a later sibling that has
-        // already been drawn correctly for a different rectangle.
+        // Not merely wasted work: the compositor walks the whole tree once
+        // per damage rectangle, so pixels painted outside the current one
+        // overwrite a later sibling that has already been drawn correctly
+        // for a different rectangle.
         let mut s = Accel::new(Take::Nothing);
         let src = vec![Color::WHITE; 100];
         image(

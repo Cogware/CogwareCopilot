@@ -1,31 +1,23 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Writing a scene back out as text.
 //!
-//! The editor's half of the round trip. Output is indented one entry per line
-//! so a scene file stays reviewable in a diff -- an editor that emits
-//! everything on one line produces files nobody can merge.
-//!
-//! Comments are lost. They live in the source text, not in the [`Value`] tree,
-//! and inventing somewhere to keep them would mean the parser carrying trivia
-//! through every node for the sake of one consumer. An editor that rewrites a
-//! hand-annotated file is expected to say so.
+//! The editor's half of the round trip, indented one entry per line so a
+//! scene file stays reviewable in a diff. Comments are lost: they live in the
+//! source text, not in the [`Value`] tree, which is why edits to an existing
+//! file go through [`super::edit`] instead.
 
 use alloc::string::String;
 
 use super::value::Value;
 use core::fmt::Write;
 
-/// Render `value` as text an editor can write to a scene file.
-///
-/// Output is indented two spaces per level, one entry per line, so a scene
-/// file stays reviewable in a diff.
+/// Render `value` as scene text, indented two spaces per level.
 pub fn to_string(value: &Value) -> String {
     let mut out = String::new();
     write_value(&mut out, value, 0);
     out
 }
 
-/// Recursively write a value at the given indentation depth.
 fn write_value(out: &mut String, value: &Value, indent: usize) {
     match value {
         Value::Null => {
@@ -64,7 +56,8 @@ fn write_value(out: &mut String, value: &Value, indent: usize) {
                 .iter()
                 .all(|v| matches!(v, Value::Int(_) | Value::Float(_)))
             {
-                // Single-line for numeric arrays keeps rects like [0, 0, 320, 160] readable.
+                // On one line, so a rect stays `[0, 0, 320, 160]` and does
+                // not sprawl over six.
                 let _ = out.write_str("[");
                 for (i, v) in arr.iter().enumerate() {
                     if i > 0 {
@@ -109,14 +102,13 @@ fn write_value(out: &mut String, value: &Value, indent: usize) {
     }
 }
 
-/// Write `indent` levels of two-space indentation.
 fn write_indent(out: &mut String, indent: usize) {
     for _ in 0..indent {
         let _ = out.write_str("  ");
     }
 }
 
-/// Write a string with JSON-style escaping.
+/// Write `s` quoted and escaped.
 fn write_string(out: &mut String, s: &str) {
     let _ = out.write_str("\"");
     for c in s.chars() {
@@ -180,8 +172,7 @@ mod tests {
 
     #[test]
     fn a_non_numeric_array_is_broken_up() {
-        let got = round(r#"["a","b"]"#);
-        assert!(got.contains('\n'), "expected multiple lines, got {got:?}");
+        assert_eq!(round(r#"["a","b"]"#), "[\n  \"a\",\n  \"b\"\n]");
     }
 
     #[test]

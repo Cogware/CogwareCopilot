@@ -22,7 +22,6 @@ pub fn scale_nearest(
     dst_w: u32,
     dst_h: u32,
 ) -> alloc::vec::Vec<Color> {
-    // Guard against degenerate dimensions or insufficient source data.
     if src_w == 0 || src_h == 0 || dst_w == 0 || dst_h == 0 {
         return alloc::vec::Vec::new();
     }
@@ -34,27 +33,17 @@ pub fn scale_nearest(
     let out_len = (dst_w as usize) * (dst_h as usize);
     let mut out = alloc::vec::Vec::with_capacity(out_len);
 
-    // Precompute the max source indices to clamp against, avoiding
-    // repeated subtraction and potential underflow on edge cases.
-    let max_sx = (src_w - 1) as u64;
-    let max_sy = (src_h - 1) as u64;
-    let src_w_u64 = src_w as u64;
-    let dst_w_u64 = dst_w as u64;
-    let dst_h_u64 = dst_h as u64;
+    // In u64 throughout: `dx * src_w` leaves u32 for a wide enough image.
+    let (sw, sh) = (u64::from(src_w), u64::from(src_h));
+    let (dw, dh) = (u64::from(dst_w), u64::from(dst_h));
+    let (max_sx, max_sy) = (sw - 1, sh - 1);
 
-    for dy in 0..dst_h {
-        let sy = ((dy as u64) * src_h as u64 / dst_h_u64).min(max_sy);
-        for dx in 0..dst_w {
-            let sx = ((dx as u64) * src_w as u64 / dst_w_u64).min(max_sx);
-            let idx = (sy * src_w_u64 + sx) as usize;
-            // Use .get() to guarantee no panic even if index math is off.
-            let color = src.get(idx).copied().unwrap_or(Color {
-                r: 0,
-                g: 0,
-                b: 0,
-                a: 0,
-            });
-            out.push(color);
+    for dy in 0..dh {
+        let sy = (dy * sh / dh).min(max_sy);
+        for dx in 0..dw {
+            let sx = (dx * sw / dw).min(max_sx);
+            let idx = (sy * sw + sx) as usize;
+            out.push(src.get(idx).copied().unwrap_or(Color::TRANSPARENT));
         }
     }
 

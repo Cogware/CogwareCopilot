@@ -1,38 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! The boundary between the toolkit and whatever actually owns the pixels.
 //!
-//! Everything the renderer draws goes through [`Surface`]. Implementing it is
-//! the entire integration story: a VideoCore framebuffer, a DRM/KMS dumb
-//! buffer, an SPI display's line buffer, a window in the simulator and a GPU
-//! texture uploaded by someone else's driver are all just implementations.
-//!
-//! # Required and optional
-//!
 //! [`Surface::size`], [`Surface::format`], [`Surface::fill_span`],
-//! [`Surface::blit_span`] and [`Surface::present`] are the whole of a working
-//! backend. Every other method has a default, and the `draw_*` hooks default
-//! to declining, so a driver accelerates the cases its hardware has and the
-//! software rasteriser draws the rest.
-//!
-//! The call order is [`Surface::upload`] when a scene loads, then per frame
-//! [`Surface::begin_frame`], the drawing methods, [`Surface::present`].
-//!
-//! # Why the trait hands out rows rather than a whole buffer
-//!
-//! A single `&mut [u32]` over the framebuffer would be the obvious signature,
-//! and it is wrong for two common targets. A display behind SPI has no memory
-//! to lend — pixels are streamed, and the driver wants them a span at a time.
-//! A double-buffered framebuffer may hand back a *different* buffer each flip,
-//! so a slice cached across frames is a dangling pointer waiting to happen.
-//! [`Surface::fill_span`] and [`Surface::blit_span`] fit both, and a
-//! memory-mapped implementation collapses them to a `copy_from_slice`.
-//!
-//! Implementations that genuinely are flat memory can override
-//! [`Surface::row_mut`] to hand the rasteriser the row directly and skip the
-//! per-span dispatch.
-//!
-//! # Writing a backend
-//!
+//! [`Surface::blit_span`] and [`Surface::present`] make a working backend;
+//! every other method defaults to declining, so a driver accelerates what its
+//! hardware has and the software rasteriser draws the rest. The trait hands
+//! out rows rather than one buffer because an SPI panel has no memory to lend
+//! and a flipped framebuffer is a different buffer each frame. Call order is
+//! [`Surface::upload`] when a scene loads, then per frame
+//! [`Surface::begin_frame`], the drawing methods and [`Surface::present`];
 //! `docs/backends.md` is the long form.
 //!
 //! ```
@@ -61,6 +37,7 @@ use crate::render::Damage;
 use crate::{Color, Rect, Size};
 
 pub mod caps;
+pub mod outline;
 pub mod primitive;
 pub mod texture;
 
@@ -97,12 +74,34 @@ impl PixelFormat {
     }
 }
 
-/// A destination the renderer can draw into.
-///
-/// Coordinates passed to these methods are always already clipped to
-/// [`Surface::size`] — the renderer clips once, at the top, so an
-/// implementation may treat every span it receives as in bounds, which is what
-/// keeps the inner loops free of bounds checks without any `unsafe`.
+/// The least alpha a surface that cannot be read back paints, and paints
+/// solid: anything fainter it leaves alone.
+pub(crate) const HALF_COVERED: u8 = 128;
+
+/// The most pixels such a surface is handed in one call.
+const SOLID_RUN: usize = 64;
+
+/// Composite `count` pixels of `color` from (`x`, `y`) as blended spans.
+pub(crate) fn blend_in_spans<S: Surface + ?Sized>(
+    surface: &mut S,
+    x: i32,
+    y: i32,
+    count: u32,
+    color: Color,
+) {
+    let run = [color; SOLID_RUN];
+    let mut done = 0;
+    while done < count {
+        let n = (count - done).min(SOLID_RUN as u32);
+        let at = x.saturating_add(done as i32);
+        surface.blend_span(at, y, &run[..n as usize]);
+        done += n;
+    }
+}
+
+/// A destination the renderer can draw into. Coordinates passed to these
+/// methods are already clipped to [`Surface::size`], so an implementation may
+/// treat every span as in bounds.
 pub trait Surface {
     /// Dimensions of the drawable area, in pixels.
     fn size(&self) -> Size;
@@ -111,41 +110,27 @@ pub trait Surface {
     fn format(&self) -> PixelFormat;
 
     /// Fill `count` pixels starting at (`x`, `y`) with a single colour.
-    ///
-    /// This is the hot path for backgrounds and solid widgets, which is why it
-    /// is a span rather than a per-pixel call.
     fn fill_span(&mut self, x: i32, y: i32, count: u32, color: Color);
 
     /// Copy `src.len()` pixels starting at (`x`, `y`).
-    ///
-    /// Used for images and for any composited content the renderer has already
-    /// blended in [`Color`] space.
     fn blit_span(&mut self, x: i32, y: i32, src: &[Color]);
 
-    /// What this backend can do beyond the four methods above.
-    ///
-    /// The default, [`Caps::NONE`], is the conservative answer to all of them.
+    /// What this backend can do beyond the required methods; [`Caps::NONE`] is
+    /// the conservative default.
     fn caps(&self) -> Caps {
         Caps::NONE
     }
 
-    /// Borrow row `y` as raw pixels, if this surface is flat memory.
-    ///
-    /// The default returns `None`, which is always correct — it simply means
-    /// the renderer will use the span methods. Overriding it is a pure
-    /// optimisation for memory-mapped framebuffers.
+    /// Borrow row `y` as raw pixels, if this surface is flat memory. `None`,
+    /// the default, sends the renderer to the span methods.
     fn row_mut(&mut self, _y: i32) -> Option<&mut [u8]> {
         None
     }
 
-    /// Composite `src` over the pixels starting at (`x`, `y`).
-    ///
-    /// What an antialiased edge needs and a solid fill does not: the pixel
-    /// underneath. The default reads the row back through [`Self::row_mut`],
-    /// blends in [`Color`] space and writes it again. A surface that cannot
-    /// be read back gets the pixels that are at least half covered written
-    /// opaque and the rest left alone -- the aliased picture, which is what
-    /// it drew before antialiasing existed, rather than a wrong one.
+    /// Composite `src` over the pixels starting at (`x`, `y`). The default
+    /// blends through [`Self::row_mut`]; a surface that cannot be read back
+    /// gets the pixels at least half covered written opaque and the rest left
+    /// alone.
     fn blend_span(&mut self, x: i32, y: i32, src: &[Color]) {
         let format = self.format();
         let bpp = format.bytes_per_pixel();
@@ -161,12 +146,39 @@ pub trait Surface {
             }
             return;
         }
+        // A run at a time: a call for every pixel costs a framebuffer far
+        // more than the pixels do.
+        let mut run = [Color::BLACK; SOLID_RUN];
+        let (mut from, mut len) = (x, 0);
         for (i, color) in src.iter().enumerate() {
-            if color.a >= 128 {
-                let solid = Color::rgb(color.r, color.g, color.b);
-                self.fill_span(x.saturating_add(i as i32), y, 1, solid);
+            let solid = color.a >= HALF_COVERED;
+            if solid {
+                if len == 0 {
+                    from = x.saturating_add(i as i32);
+                }
+                run[len] = Color::rgb(color.r, color.g, color.b);
+                len += 1;
+            }
+            if len == run.len() || (!solid && len > 0) {
+                self.blit_span(from, y, &run[..len]);
+                len = 0;
             }
         }
+        if len > 0 {
+            self.blit_span(from, y, &run[..len]);
+        }
+    }
+
+    /// Composite `count` pixels of the one `color` starting at (`x`, `y`):
+    /// what [`Self::blend_span`] makes of that many, which for a colour with
+    /// nothing showing through it is a fill. A surface that passes what it
+    /// is given on to another, moved or measured, must send this the way it
+    /// sends a blended span.
+    fn blend_run(&mut self, x: i32, y: i32, count: u32, color: Color) {
+        if color.is_opaque() {
+            return self.fill_span(x, y, count, color);
+        }
+        blend_in_spans(self, x, y, count, color);
     }
 
     /// Open a frame that is about to repaint `damage`, paired with
@@ -229,6 +241,22 @@ pub trait Surface {
         false
     }
 
+    /// Fill the outline through `points`, in pixels, by the even-odd rule,
+    /// returning whether the backend did.
+    ///
+    /// `area` is already clipped and bounds the painting.
+    /// [`outline::triangles`] cuts one into triangles for hardware that
+    /// draws nothing else.
+    fn draw_outline(
+        &mut self,
+        _points: &[(f32, f32)],
+        _area: Rect,
+        _color: Color,
+        _antialias: bool,
+    ) -> bool {
+        false
+    }
+
     /// Offer `id`'s pixels for the backend to keep, returning whether it did.
     ///
     /// Called when a scene loads, never during a frame. `true` promises that a
@@ -246,34 +274,21 @@ pub trait Surface {
         false
     }
 
-    /// Draw into a second full-size buffer, then composite it over this
-    /// surface at `alpha`, returning whether the backend did.
-    ///
-    /// Only [`crate::render::transition()`]'s cross-fade uses this, and only a
-    /// backend claiming [`Caps::SCRATCH`] is asked. A board with no memory for
-    /// a second buffer leaves both alone and gets a cut instead of a fade,
-    /// which is the whole of what it costs to not implement this.
-    ///
-    /// One method rather than a borrow and a blend, so that a backend cannot
-    /// implement half of the pair.
+    /// Draw into a second full-size buffer, then composite it over this surface
+    /// at `alpha`, returning whether the backend did. Only a cross-fade asks,
+    /// and only of a backend claiming [`Caps::SCRATCH`]; declining gets a cut
+    /// instead.
     fn with_scratch(&mut self, _alpha: u8, _draw: &mut dyn FnMut(&mut dyn Surface)) -> bool {
         false
     }
 
-    /// Drop any memory held for `id`.
-    ///
-    /// Called when a scene is replaced. An `id` that was never taken is not an
-    /// error to release; the default does nothing at all.
+    /// Drop any memory held for `id`. Releasing one that was never taken is not
+    /// an error.
     fn release(&mut self, _id: TextureId) {}
 
-    /// Announce that `damage` has been redrawn and should reach the display.
-    ///
-    /// A page-flipping backend flips here; a streaming panel pushes the dirty
-    /// window; a windowed simulator presents. Called once per frame after all
-    /// drawing, with the union of every dirty rectangle, or `None` when
-    /// nothing changed — a backend that must present unconditionally (a
-    /// double-buffered flip, say) has to notice that case itself.
-    ///
-    /// This closes the frame [`Self::begin_frame`] opened.
+    /// Announce that `damage` has been redrawn and should reach the display,
+    /// closing the frame [`Self::begin_frame`] opened. `damage` is `None` when
+    /// nothing changed, which a backend that must flip unconditionally has to
+    /// notice itself.
     fn present(&mut self, damage: Option<Rect>);
 }

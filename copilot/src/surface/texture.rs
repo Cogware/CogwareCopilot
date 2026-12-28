@@ -58,6 +58,13 @@
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash, PartialOrd, Ord)]
 #[non_exhaustive]
 pub enum TextureId {
+    /// A bezel or dial face, drawn once from the widget at this index of the
+    /// tree. Its corners are clear and its edge soft, so it is composited
+    /// over what is behind it rather than copied.
+    Face {
+        /// The widget's index in the tree.
+        node: u32,
+    },
     /// Entry `index` of the scene's [`ImageTable`](crate::asset::ImageTable).
     Image {
         /// The index a widget's `Kind::Image` refers to.
@@ -77,7 +84,6 @@ pub enum TextureId {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use alloc::vec::Vec;
 
     #[test]
     fn ids_of_different_things_are_different() {
@@ -113,6 +119,5 @@ mod tests {
             ids.binary_search(&TextureId::Image { index: 3 }).is_err(),
             "an id that was never uploaded must not be found"
         );
-        let _: Vec<TextureId> = ids;
     }
 }

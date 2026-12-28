@@ -17,13 +17,14 @@ use super::fill_rect;
 
 /// The largest radius `circle` and `disc` will honour.
 ///
-/// Two reasons, and both are hard limits rather than taste. `disc` squares the
-/// radius, and 32767² is the last square that fits in an `i32`. And both walk
-/// the radius one step at a time, so an unclamped `i32::MAX` is a two-billion
-/// iteration loop that never finishes. Nothing this crate can draw on is
-/// remotely this large, so a bigger radius is a caller's arithmetic slip and
-/// clamping it keeps the frame rendering.
+/// `disc` squares the radius and 32767² is the last square that fits an
+/// `i32`; both also walk it a step at a time, so an unclamped `i32::MAX`
+/// would never finish.
 const MAX_RADIUS: i32 = 32_767;
+
+/// The most steps `line` takes inside the clip, so a clip or a width too
+/// large to be a real one still terminates.
+const MAX_LINE_STEPS: u32 = 1_000_000;
 
 /// Draw a `width`-pixel line from `a` to `b`.
 ///
@@ -44,15 +45,37 @@ pub fn line<S: Surface + ?Sized>(
     let dy = -(i64::from(b.y) - i64::from(a.y)).abs();
     let sx = if a.x < b.x { 1 } else { -1 };
     let sy = if a.y < b.y { 1 } else { -1 };
-    let mut err = dx + dy;
-    let mut x = a.x;
-    let mut y = a.y;
     let w = width.max(1);
     let half = (w / 2) as i32;
 
-    // Bound iterations to guarantee termination on pathological input.
-    for _ in 0..1_000_000 {
-        // Plot a width×width square centred on (x, y), clipped.
+    // A square plotted outside the clip grown by the width on every side
+    // cannot reach into it, so only the part of the walk inside that matters.
+    let grow = i64::from(w);
+    let xs = Axis {
+        from: i64::from(a.x),
+        forward: sx > 0,
+        lo: i64::from(clip.left()) - grow,
+        hi: i64::from(clip.right()) + grow,
+    };
+    let ys = Axis {
+        from: i64::from(a.y),
+        forward: sy > 0,
+        lo: i64::from(clip.top()) - grow,
+        hi: i64::from(clip.bottom()) + grow,
+    };
+    let Some((nx, ny, mut err)) = enter(dx, -dy, xs, ys) else {
+        return;
+    };
+    // Both counts are at most the distance between two `i32`s, taken towards
+    // `b`, so neither sum leaves the range the endpoints span.
+    let mut x = (i64::from(a.x) + i64::from(sx) * nx) as i32;
+    let mut y = (i64::from(a.y) + i64::from(sy) * ny) as i32;
+
+    for _ in 0..MAX_LINE_STEPS {
+        // The walk never turns back, so once past the far side it is done.
+        if xs.past(x) || ys.past(y) {
+            break;
+        }
         let r = Rect::new(x.saturating_sub(half), y.saturating_sub(half), w, w);
         if let Some(v) = r.intersection(clip) {
             fill_rect(surface, v, color);
@@ -72,6 +95,89 @@ pub fn line<S: Surface + ?Sized>(
             y = y.saturating_add(sy);
         }
     }
+}
+
+/// One axis of a line's walk: where it starts, which way it goes, and the
+/// inclusive span outside which nothing it plots can show.
+#[derive(Clone, Copy)]
+struct Axis {
+    from: i64,
+    forward: bool,
+    lo: i64,
+    hi: i64,
+}
+
+impl Axis {
+    /// How many steps from the start reach the span, zero if already there.
+    fn until_inside(self) -> i64 {
+        let gap = if self.forward {
+            self.lo - self.from
+        } else {
+            self.from - self.hi
+        };
+        gap.max(0)
+    }
+
+    /// Whether `v` is beyond the span in the direction of travel.
+    fn past(self, v: i32) -> bool {
+        if self.forward {
+            i64::from(v) > self.hi
+        } else {
+            i64::from(v) < self.lo
+        }
+    }
+}
+
+/// The state of `line`'s walk where it first reaches both spans, as steps
+/// taken in x, steps taken in y and the error term, or `None` if it never does.
+///
+/// Exactly the state stepping there would have left, so the pixels that
+/// follow are the ones an unclipped walk draws.
+fn enter(dx: i64, dy: i64, xs: Axis, ys: Axis) -> Option<(i64, i64, i64)> {
+    // The major axis moves on every step and the minor one follows it to the
+    // nearest pixel, so the walk's position is a function of the step count.
+    let steep = dy > dx;
+    let (major, minor) = if steep { (dy, dx) } else { (dx, dy) };
+    let (need_major, need_minor) = if steep {
+        (ys.until_inside(), xs.until_inside())
+    } else {
+        (xs.until_inside(), ys.until_inside())
+    };
+    if need_major > major || need_minor > minor {
+        return None;
+    }
+    // Both deltas and both needs are below 2^32 from here on, so every
+    // product below fits a u64.
+    let (major, minor) = (major as u64, minor as u64);
+    let (need_major, need_minor) = (need_major as u64, need_minor as u64);
+
+    // The minor axis has taken `t` steps once `2 * minor * k + major` reaches
+    // `2 * major * t`. Divided in two parts, because the whole numerator can
+    // pass 2^64.
+    let for_minor = if need_minor == 0 {
+        0
+    } else {
+        let whole = (need_minor - 1) * major;
+        whole / minor + (2 * (whole % minor) + major).div_ceil(2 * minor)
+    };
+    let k = need_major.max(for_minor);
+    if k == 0 {
+        return Some((0, 0, dx - dy));
+    }
+    if k > major {
+        return None;
+    }
+
+    let (q, r) = ((minor * k) / major, (minor * k) % major);
+    let up = u64::from(2 * r >= major);
+    let (k, across, r) = (k as i64, (q + up) as i64, r as i64);
+    // The error term is `dx - dy + ny * dx - nx * dy`, which in terms of the
+    // remainder never leaves the range of the two deltas.
+    Some(if steep {
+        (across, k, dx - dy + r - up as i64 * dy)
+    } else {
+        (k, across, dx - dy + up as i64 * dx - r)
+    })
 }
 
 /// Draw the outline of a circle centred on `c` with radius `r`.
@@ -154,251 +260,4 @@ pub fn disc<S: Surface + ?Sized>(surface: &mut S, c: Point, r: i32, color: Color
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::{MemorySurface, PixelFormat, Size};
-
-    const FULL: Rect = Rect::new(0, 0, 64, 64);
-
-    fn surf() -> MemorySurface {
-        MemorySurface::new(Size { w: 64, h: 64 }, PixelFormat::Bgrx8888)
-    }
-
-    fn at(x: i32, y: i32) -> Point {
-        Point { x, y }
-    }
-
-    fn lit(s: &MemorySurface, x: usize, y: usize) -> bool {
-        let o = y * s.stride() + x * 4;
-        s.pixels()[o..o + 4] != [0, 0, 0, 0]
-    }
-
-    fn count(s: &MemorySurface) -> usize {
-        (0..64)
-            .flat_map(|y| (0..64).map(move |x| (x, y)))
-            .filter(|&(x, y)| lit(s, x, y))
-            .count()
-    }
-
-    // --- line ---
-
-    #[test]
-    fn a_horizontal_line_connects_its_endpoints() {
-        let mut s = surf();
-        line(&mut s, at(10, 20), at(30, 20), 1, Color::WHITE, FULL);
-        for x in 10..=30 {
-            assert!(lit(&s, x, 20), "gap at {x}");
-        }
-        assert!(!lit(&s, 9, 20) && !lit(&s, 31, 20), "overshot");
-    }
-
-    #[test]
-    fn a_vertical_line_connects_its_endpoints() {
-        let mut s = surf();
-        line(&mut s, at(20, 10), at(20, 30), 1, Color::WHITE, FULL);
-        for y in 10..=30 {
-            assert!(lit(&s, 20, y), "gap at {y}");
-        }
-    }
-
-    #[test]
-    fn a_diagonal_has_no_gaps() {
-        // The property that separates a line from a dotted line: every step
-        // must touch the previous one.
-        let mut s = surf();
-        line(&mut s, at(5, 5), at(40, 25), 1, Color::WHITE, FULL);
-        let mut prev: Option<(usize, usize)> = None;
-        for x in 5..=40 {
-            let y = (5..=25).find(|&y| lit(&s, x, y));
-            let y = y.unwrap_or_else(|| panic!("column {x} is empty"));
-            if let Some((px, py)) = prev {
-                assert!(
-                    x.abs_diff(px) <= 1 && y.abs_diff(py) <= 1,
-                    "jump from {px},{py} to {x},{y}"
-                );
-            }
-            prev = Some((x, y));
-        }
-    }
-
-    #[test]
-    fn a_line_is_drawn_the_same_in_both_directions() {
-        let mut a = surf();
-        let mut b = surf();
-        line(&mut a, at(3, 7), at(29, 41), 1, Color::WHITE, FULL);
-        line(&mut b, at(29, 41), at(3, 7), 1, Color::WHITE, FULL);
-        // Bresenham is not symmetric in general, but the pixel *count* must
-        // match or one direction is dropping steps the other keeps.
-        assert_eq!(count(&a), count(&b));
-    }
-
-    #[test]
-    fn a_single_point_line_draws_something() {
-        let mut s = surf();
-        line(&mut s, at(10, 10), at(10, 10), 1, Color::WHITE, FULL);
-        assert!(lit(&s, 10, 10));
-    }
-
-    #[test]
-    fn a_thick_line_is_wider_than_a_thin_one() {
-        let mut thin = surf();
-        let mut thick = surf();
-        line(&mut thin, at(10, 32), at(50, 32), 1, Color::WHITE, FULL);
-        line(&mut thick, at(10, 32), at(50, 32), 5, Color::WHITE, FULL);
-        assert!(count(&thick) > count(&thin) * 3);
-    }
-
-    #[test]
-    fn a_line_outside_the_clip_draws_nothing() {
-        let mut s = surf();
-        line(
-            &mut s,
-            at(0, 0),
-            at(60, 60),
-            1,
-            Color::WHITE,
-            Rect::new(0, 40, 10, 5),
-        );
-        for y in 0..64 {
-            for x in 0..64 {
-                if lit(&s, x, y) {
-                    assert!(
-                        (40..45).contains(&y) && x < 10,
-                        "ink escaped the clip at {x},{y}"
-                    );
-                }
-            }
-        }
-    }
-
-    #[test]
-    fn an_enormous_line_terminates_and_does_not_panic() {
-        let mut s = surf();
-        line(
-            &mut s,
-            at(i32::MIN / 2, 0),
-            at(i32::MAX / 2, 1),
-            1,
-            Color::WHITE,
-            FULL,
-        );
-    }
-
-    // --- circle ---
-
-    #[test]
-    fn a_circle_touches_its_four_cardinal_points() {
-        let mut s = surf();
-        circle(&mut s, at(32, 32), 10, 1, Color::WHITE, FULL);
-        assert!(lit(&s, 42, 32), "east");
-        assert!(lit(&s, 22, 32), "west");
-        assert!(lit(&s, 32, 42), "south");
-        assert!(lit(&s, 32, 22), "north");
-    }
-
-    #[test]
-    fn a_circle_is_hollow() {
-        let mut s = surf();
-        circle(&mut s, at(32, 32), 12, 1, Color::WHITE, FULL);
-        assert!(!lit(&s, 32, 32), "the centre should be clear");
-    }
-
-    #[test]
-    fn a_circle_is_symmetric_about_both_axes() {
-        let mut s = surf();
-        circle(&mut s, at(32, 32), 14, 1, Color::WHITE, FULL);
-        for d in 1..14usize {
-            assert_eq!(lit(&s, 32 + d, 32), lit(&s, 32 - d, 32), "x at {d}");
-            assert_eq!(lit(&s, 32, 32 + d), lit(&s, 32, 32 - d), "y at {d}");
-        }
-    }
-
-    #[test]
-    fn a_zero_or_negative_radius_draws_nothing() {
-        let mut s = surf();
-        circle(&mut s, at(32, 32), 0, 1, Color::WHITE, FULL);
-        circle(&mut s, at(32, 32), -5, 1, Color::WHITE, FULL);
-        assert_eq!(count(&s), 0);
-    }
-
-    // --- disc ---
-
-    #[test]
-    fn a_disc_is_solid() {
-        let mut s = surf();
-        disc(&mut s, at(32, 32), 10, Color::WHITE, FULL);
-        assert!(lit(&s, 32, 32), "the centre must be filled");
-        assert!(lit(&s, 38, 32));
-        assert!(!lit(&s, 45, 32), "outside the radius");
-    }
-
-    #[test]
-    fn a_disc_covers_roughly_pi_r_squared() {
-        // A disc that is a square, or half a disc, both pass a "centre is
-        // filled" check; the area is what pins the shape.
-        let mut s = surf();
-        let r = 15i32;
-        disc(&mut s, at(32, 32), r, Color::WHITE, FULL);
-        let want = (core::f64::consts::PI * (r * r) as f64) as usize;
-        let got = count(&s);
-        assert!(
-            got > want * 9 / 10 && got < want * 11 / 10,
-            "area {got}, expected about {want}"
-        );
-    }
-
-    #[test]
-    fn a_disc_respects_the_clip() {
-        let mut s = surf();
-        disc(
-            &mut s,
-            at(32, 32),
-            20,
-            Color::WHITE,
-            Rect::new(32, 32, 8, 8),
-        );
-        for y in 0..64 {
-            for x in 0..64 {
-                if lit(&s, x, y) {
-                    assert!(
-                        (32..40).contains(&x) && (32..40).contains(&y),
-                        "ink at {x},{y} escaped the clip"
-                    );
-                }
-            }
-        }
-    }
-
-    #[test]
-    fn a_disc_at_the_edge_does_not_wrap() {
-        // Clipping by wrapping rather than by intersection puts the left of
-        // the disc on the right of the surface, which reads as corruption.
-        let mut s = surf();
-        disc(&mut s, at(0, 32), 10, Color::WHITE, FULL);
-        for y in 0..64 {
-            assert!(!lit(&s, 63, y), "wrapped onto the right edge at row {y}");
-        }
-    }
-
-    #[test]
-    fn an_enormous_circle_terminates_and_does_not_panic() {
-        let mut s = surf();
-        circle(&mut s, at(0, 0), i32::MAX, 1, Color::WHITE, FULL);
-        circle(&mut s, at(-3, 40), i32::MAX / 2, 3, Color::WHITE, FULL);
-    }
-
-    #[test]
-    fn an_enormous_disc_terminates_and_does_not_panic() {
-        let mut s = surf();
-        disc(&mut s, at(0, 0), i32::MAX, Color::WHITE, FULL);
-        disc(&mut s, at(32, 32), i32::MAX / 2, Color::WHITE, FULL);
-    }
-
-    #[test]
-    fn a_disc_larger_than_the_clip_fills_it_completely() {
-        // The radius cap must not turn a covering disc into a partial one.
-        let mut s = surf();
-        disc(&mut s, at(32, 32), 30_000, Color::WHITE, FULL);
-        assert_eq!(count(&s), 64 * 64);
-    }
-}
+mod tests;

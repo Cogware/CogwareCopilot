@@ -1,15 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Finding where a value lives in the source text.
 //!
-//! The editor edits *text*, not a tree, so changing one property means
-//! rewriting exactly the bytes that property occupies and leaving the rest of
-//! the file alone. That is what preserves comments, formatting and key order
-//! through an edit -- a round trip through [`super::Value`] would discard all
-//! three.
-//!
-//! Re-lexing rather than recording spans during the parse, because a path is
-//! asked for at most a few times per keystroke and a span on every node would
-//! cost memory on the bare-metal side, which never needs one.
+//! The editor edits text, not a tree: changing one property rewrites exactly
+//! the bytes it occupies, which is what preserves comments, formatting and key
+//! order. The text is re-lexed on each lookup rather than spans being recorded
+//! by the parser, because a span on every node would cost the bare-metal side
+//! memory it never uses.
 
 use alloc::vec::Vec;
 
@@ -25,138 +21,109 @@ pub enum Step<'a> {
     Index(usize),
 }
 
-/// The source span of the value at `path`, if the document has one there.
-///
-/// Returns `None` for a path that does not exist, and for input the lexer
-/// rejects.
+/// The source span of the value at `path`, or `None` if there is no such path
+/// or the lexer rejects the input.
 pub fn locate(src: &str, path: &[Step<'_>]) -> Option<Span> {
-    // Lex everything up front so we can index freely without re-lexing.
     let mut lexer = Lexer::new(src);
     let mut tokens: Vec<Spanned<Token>> = Vec::new();
-    loop {
-        match lexer.next_token() {
-            Ok(Some(tok)) => tokens.push(tok),
-            Ok(None) => break,
-            Err(_) => return None,
-        }
+    while let Some(token) = lexer.next_token().ok()? {
+        tokens.push(token);
     }
 
-    let mut i: usize = 0;
-
+    // The first token of the value the path has reached so far.
+    let mut i = 0;
     for step in path {
-        match step {
-            Step::Key(k) => {
-                if tokens.get(i).map(|t| matches!(t.value, Token::LBrace)) != Some(true) {
-                    return None;
-                }
-                i += 1;
-
-                let found;
-                loop {
-                    let key_tok = tokens.get(i)?;
-                    let key_str: &str = match key_tok.value {
-                        Token::Str(s) => s,
-                        Token::OwnedStr(ref s) => s.as_str(),
-                        _ => return None,
-                    };
-                    i += 1;
-
-                    if tokens.get(i).map(|t| matches!(t.value, Token::Colon)) != Some(true) {
-                        return None;
-                    }
-                    i += 1;
-
-                    if key_str == *k {
-                        // Leave `i` at the start of the value.
-                        found = true;
-                        break;
-                    }
-
-                    i = skip_value(&tokens, i)?;
-
-                    // After the value, expect Comma (more keys) or RBrace (end).
-                    match tokens.get(i) {
-                        Some(t) if matches!(t.value, Token::Comma) => {
-                            i += 1;
-                            // Trailing comma before RBrace: key not found.
-                            if tokens.get(i).map(|t| matches!(t.value, Token::RBrace)) == Some(true)
-                            {
-                                return None;
-                            }
-                        }
-                        Some(t) if matches!(t.value, Token::RBrace) => {
-                            // Object ended without finding the key.
-                            return None;
-                        }
-                        _ => return None,
-                    }
-                }
-                let _ = found;
-            }
-            Step::Index(n) => {
-                if tokens.get(i).map(|t| matches!(t.value, Token::LBracket)) != Some(true) {
-                    return None;
-                }
-                i += 1;
-
-                // Skip `n` values, each followed by a Comma.
-                for _ in 0..*n {
-                    // If we hit RBracket before skipping enough, the index is out of range.
-                    if tokens.get(i).map(|t| matches!(t.value, Token::RBracket)) == Some(true) {
-                        return None;
-                    }
-                    i = skip_value(&tokens, i)?;
-                    // Expect a Comma after each skipped value.
-                    if tokens.get(i).map(|t| matches!(t.value, Token::Comma)) != Some(true) {
-                        return None;
-                    }
-                    i += 1;
-                    // Trailing comma before RBracket: the index is out of range.
-                    if tokens.get(i).map(|t| matches!(t.value, Token::RBracket)) == Some(true) {
-                        return None;
-                    }
-                }
-
-                // `i` is now at the start of value `n`.
-            }
-        }
+        i = match *step {
+            Step::Key(key) => member(&tokens, i, key)?,
+            Step::Index(n) => element(&tokens, i, n)?,
+        };
     }
 
-    // `i` is at the first token of the target value. Skip it to find the last token.
     let start = tokens.get(i)?.start;
     let after = skip_value(&tokens, i)?;
-    // The last token of the value is the one just before `after`.
-    let last_idx = after.checked_sub(1)?;
-    let end = tokens.get(last_idx)?.end;
-
+    let end = tokens.get(after.checked_sub(1)?)?.end;
     Some(Span { start, end })
 }
 
-/// Skip a value starting at index `i`, returning the index of the token after it.
-///
-/// Returns `None` if the input runs out before the value is fully consumed.
-fn skip_value(tokens: &[Spanned<Token>], i: usize) -> Option<usize> {
-    let tok = tokens.get(i)?;
-    match tok.value {
-        Token::LBrace | Token::LBracket => {
-            let mut depth: usize = 1;
-            let mut j = i + 1;
-            loop {
-                let t = tokens.get(j)?;
-                match t.value {
-                    Token::LBrace | Token::LBracket => depth += 1,
-                    Token::RBrace | Token::RBracket => {
-                        depth -= 1;
-                        if depth == 0 {
-                            return Some(j + 1);
-                        }
-                    }
-                    _ => {}
-                }
-                j += 1;
-            }
+fn is(tokens: &[Spanned<Token>], i: usize, want: &Token) -> bool {
+    tokens.get(i).is_some_and(|t| t.value == *want)
+}
+
+/// The first token of the value under `key` in the object opening at `at`.
+fn member(tokens: &[Spanned<Token>], at: usize, key: &str) -> Option<usize> {
+    if !is(tokens, at, &Token::LBrace) {
+        return None;
+    }
+    let mut i = at + 1;
+    loop {
+        // The closing brace lands here too, after the last entry or a
+        // trailing comma, and is not a key.
+        let name = match &tokens.get(i)?.value {
+            Token::Str(s) => *s,
+            Token::OwnedStr(s) => s.as_str(),
+            _ => return None,
+        };
+        if !is(tokens, i + 1, &Token::Colon) {
+            return None;
         }
-        _ => Some(i + 1),
+        if name == key {
+            return Some(i + 2);
+        }
+        i = skip_value(tokens, i + 2)?;
+        if !is(tokens, i, &Token::Comma) {
+            return None;
+        }
+        i += 1;
+    }
+}
+
+/// The first token of element `n` of the array opening at `at`.
+fn element(tokens: &[Spanned<Token>], at: usize, n: usize) -> Option<usize> {
+    if !is(tokens, at, &Token::LBracket) {
+        return None;
+    }
+    let mut i = at + 1;
+    for _ in 0..n {
+        if is(tokens, i, &Token::RBracket) {
+            return None;
+        }
+        i = skip_value(tokens, i)?;
+        if !is(tokens, i, &Token::Comma) {
+            return None;
+        }
+        i += 1;
+        // A trailing comma is not another element.
+        if is(tokens, i, &Token::RBracket) {
+            return None;
+        }
+    }
+    Some(i)
+}
+
+/// The index just past the value starting at `i`, or `None` if the input runs
+/// out inside it.
+fn skip_value(tokens: &[Spanned<Token>], i: usize) -> Option<usize> {
+    match tokens.get(i)?.value {
+        Token::LBrace | Token::LBracket => {}
+        // Where a value should start: an empty array, or a key with nothing
+        // after its colon.
+        Token::RBrace | Token::RBracket | Token::Comma | Token::Colon => return None,
+        _ => return Some(i + 1),
+    }
+    let mut depth: usize = 1;
+    let mut j = i + 1;
+    loop {
+        match tokens.get(j)?.value {
+            Token::LBrace | Token::LBracket => depth += 1,
+            Token::RBrace | Token::RBracket => {
+                depth -= 1;
+                if depth == 0 {
+                    return Some(j + 1);
+                }
+            }
+            _ => {}
+        }
+        j += 1;
     }
 }
 
@@ -262,7 +229,9 @@ mod tests {
     #[test]
     fn a_trailing_comma_does_not_hide_the_last_entry() {
         let p = [Step::Key("root"), Step::Key("children"), Step::Index(1)];
-        assert!(text(&p).unwrap().starts_with('{'));
+        let last = text(&p).unwrap();
+        assert!(last.starts_with(r#"{ "type": "label""#), "{last}");
+        assert!(last.ends_with("] }"), "{last}");
     }
 
     #[test]
@@ -289,7 +258,7 @@ mod tests {
     #[test]
     fn unparseable_input_is_none_rather_than_a_panic() {
         for bad in ["", "{", "{\"a\"", "@@@", "{\"a\": }"] {
-            let _ = locate(bad, &[Step::Key("a")]);
+            assert_eq!(locate(bad, &[Step::Key("a")]), None, "{bad:?}");
         }
     }
 

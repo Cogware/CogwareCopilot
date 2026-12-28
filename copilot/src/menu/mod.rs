@@ -12,6 +12,19 @@ use alloc::vec::Vec;
 /// Building a menu from the display settings the bus spec describes.
 pub mod config;
 mod item;
+/// Rows that reset a trip or set the odometer.
+pub mod odo;
+/// Where a menu's rows fall inside its widget, for drawing and for touch.
+pub mod rows;
+/// A rig's own rows written out and taken back, for a host that keeps them.
+pub mod values;
+
+/// The action that asks a host to put every setting back to its default.
+pub const RESET: &str = "settings reset";
+
+/// What an action asking for a drive mode is named, in front of the mode's
+/// own name: `mode sport`.
+pub const MODE: &str = "mode ";
 
 pub use item::{Item, ItemKind, Value};
 
@@ -70,12 +83,8 @@ impl Menu {
         &self.items
     }
 
-    /// The items, to rewrite in place.
-    ///
-    /// Deliberately narrower than handing out the `Vec`: the selection is an
-    /// index into this list and a caller that could push or remove could
-    /// leave it pointing past the end. Replacing an item is what
-    /// [`Self::load_config`] needs and is all this allows.
+    /// The items, to rewrite in place. A slice rather than the `Vec`, so a
+    /// caller cannot leave the selection pointing past the end.
     pub fn items_mut(&mut self) -> &mut [Item] {
         &mut self.items
     }
@@ -86,32 +95,18 @@ impl Menu {
         (!self.items.is_empty()).then_some(self.selected)
     }
 
-    /// Put the cursor on `index`, returning whether it moved.
-    ///
-    /// For a selection that is not the driver thumbing a stalk but a fact the
-    /// host has been told -- which drive mode the bus says the car is in, for
-    /// one. The highlighted row is the only thing on a mode menu that says
-    /// which mode is the current one, so a menu opened with the cursor left
-    /// wherever it last was claims the wrong one.
-    ///
-    /// An index past the last item is refused rather than clamped: it means
-    /// the caller and the menu disagree about what is in it, and moving the
-    /// cursor somewhere arbitrary would hide that behind a plausible screen.
+    /// Put the cursor on `index` and stop editing, returning whether it moved.
+    /// An index past the last item is refused rather than clamped.
     pub fn select(&mut self, index: usize) -> bool {
         if index >= self.items.len() {
             return false;
         }
-        // A row that is chosen from outside is not being edited, whatever the
-        // previous row was doing.
         self.editing = false;
         self.move_to(Some(index))
     }
 
     /// Whether the cursor is inside the selected item's value rather than on
     /// the item.
-    ///
-    /// The renderer needs both states: one says up and down move the cursor,
-    /// the other says they change a number.
     #[must_use]
     pub const fn editing(&self) -> bool {
         self.editing
@@ -124,9 +119,6 @@ impl Menu {
     }
 
     /// The current value of the item named `name`.
-    ///
-    /// This is the whole of the host-facing API: a consuming crate asks for
-    /// `"display brightness"` and applies the answer wherever it belongs.
     #[must_use]
     pub fn value(&self, name: &str) -> Option<Value> {
         self.item(name).map(Item::value)
@@ -143,11 +135,18 @@ impl Menu {
             .is_some_and(Item::take_fired)
     }
 
-    /// Apply a button press, returning whether anything changed.
-    ///
-    /// `false` means the press did nothing at all -- a menu with no items, or
-    /// a value already at its limit -- and a caller can use it to decide
-    /// whether the menu needs repainting.
+    /// Take the pending fire of an action asking for one of `modes`, by the
+    /// name [`MODE`] gives it, and return which.
+    pub fn take_mode(&mut self, modes: &[String]) -> Option<usize> {
+        self.items.iter_mut().find_map(|item| {
+            let mode = item.name.strip_prefix(MODE)?;
+            let index = modes.iter().position(|m| m == mode)?;
+            item.take_fired().then_some(index)
+        })
+    }
+
+    /// Apply a button press, returning whether anything changed, which tells a
+    /// caller whether to repaint.
     pub fn press(&mut self, button: Button) -> bool {
         if self.items.is_empty() {
             return false;
@@ -170,6 +169,23 @@ impl Menu {
         }
     }
 
+    /// Act on a finger landing on `part` of the row of item `index`: the row
+    /// is selected, a stepper moves its value and an action fires. Returns
+    /// whether there was such a row.
+    pub fn tap(&mut self, index: usize, part: rows::Part) -> bool {
+        if index >= self.items.len() {
+            return false;
+        }
+        self.editing = false;
+        self.selected = index;
+        match part {
+            rows::Part::Minus => self.items[index].step(-1),
+            rows::Part::Plus => self.items[index].step(1),
+            rows::Part::Label => self.items[index].fire(),
+        };
+        true
+    }
+
     /// Move the cursor, refusing to fall off either end.
     fn move_to(&mut self, to: Option<usize>) -> bool {
         let Some(to) = to.filter(|i| *i < self.items.len()) else {
@@ -182,12 +198,27 @@ impl Menu {
 
     /// Fire an action, or begin editing anything else.
     fn activate(&mut self) -> bool {
-        let item = &mut self.items[self.selected];
-        if item.fire() {
-            return true;
+        if !self.items[self.selected].fire() {
+            self.editing = true;
         }
-        self.editing = true;
         true
+    }
+}
+
+impl crate::widget::Tree {
+    /// Mark every `menu` widget showing the menu called `name` dirty, for a
+    /// host that has just pressed a button on it. Returns how many there were.
+    pub fn mark_menu(&mut self, name: &str) -> usize {
+        use crate::widget::{Kind, NodeId};
+        let mut marked = 0;
+        for id in (0..self.len()).filter_map(|i| u32::try_from(i).ok().map(NodeId)) {
+            if matches!(self.get(id), Some(n) if matches!(&n.kind, Kind::Menu { menu, .. } if menu == name))
+            {
+                self.touch(id);
+                marked += 1;
+            }
+        }
+        marked
     }
 }
 
@@ -377,5 +408,19 @@ mod tests {
         let mut i = Item::number("x", "X", 0.0, 0.0, 10.0, 0.0);
         assert!(i.step(1));
         assert_eq!(i.value(), Value::Number(1.0));
+    }
+
+    #[test]
+    fn an_action_named_for_a_mode_asks_for_it_once() {
+        let modes = [String::from("normal"), String::from("sport")];
+        let mut m = Menu::new("drive", "DRIVE");
+        m.push(Item::action("mode normal", "Normal"));
+        m.push(Item::action("mode sport", "Sport"));
+        m.push(Item::action("mode rockcrawl", "Not in this rig"));
+        assert_eq!(m.take_mode(&modes), None, "nothing has been pressed");
+        m.tap(1, rows::Part::Label);
+        m.tap(2, rows::Part::Label);
+        assert_eq!(m.take_mode(&modes), Some(1));
+        assert_eq!(m.take_mode(&modes), None);
     }
 }

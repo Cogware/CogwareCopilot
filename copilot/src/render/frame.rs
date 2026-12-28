@@ -193,6 +193,7 @@ mod tests {
             anims,
             font,
             menus: &[],
+            fonts: &[],
         }
     }
 
@@ -210,6 +211,7 @@ mod tests {
                     },
                     visible: true,
                     antialias: None,
+                    lean: 0,
                     name: None,
                     children: Vec::new(),
                     parent: None,

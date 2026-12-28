@@ -1,18 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! A lock over the tell-tale banks, for tests only.
 //!
-//! Every other test in this crate that touches the gauge table gets a gauge to
-//! itself, so the table being global is no trouble. The tell-tales are the
-//! exception: all sixty-four live in the same two words, [`bind`] reads them
-//! through a binding and [`gpio`] drives a pin from them, and the harness runs
-//! the lot in parallel. One guard rather than one per module, because two
-//! locks over one pair of words is not a lock.
-//!
-//! A spin lock rather than anything from `std`, because this is a `no_std`
-//! crate and the contention is a dozen tests deep.
-//!
-//! [`bind`]: crate::scene::bind
-//! [`gpio`]: crate::gpio
+//! All sixty-four tell-tales live in the same two global words, and the harness
+//! runs the tests that drive them in parallel. A spin lock because this is a
+//! `no_std` crate and the contention is a dozen tests deep.
 
 use core::hint::spin_loop;
 use core::sync::atomic::AtomicBool;

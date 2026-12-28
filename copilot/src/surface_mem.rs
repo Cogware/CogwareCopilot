@@ -32,6 +32,36 @@ impl MemorySurface {
         }
     }
 
+    /// A zeroed surface of the given size and format, or `None` when there
+    /// is not the memory for it: for a display whose frame would rather be
+    /// drawn another way than not at all.
+    #[must_use]
+    pub fn try_new(size: Size, format: PixelFormat) -> Option<Self> {
+        let len = (size.w as usize)
+            .checked_mul(size.h as usize)?
+            .checked_mul(format.bytes_per_pixel())?;
+        let mut buf = Vec::new();
+        buf.try_reserve_exact(len).ok()?;
+        buf.resize(len, 0);
+        Some(Self {
+            buf,
+            size,
+            format,
+            scratch: None,
+        })
+    }
+
+    /// Row `y` from column `x`, as whole pixels of a format four bytes
+    /// wide; `None` for any other format or a row that is not there.
+    fn words(&mut self, x: i32, y: i32, count: usize) -> Option<&mut [[u8; 4]]> {
+        if self.format.bytes_per_pixel() != 4 {
+            return None;
+        }
+        let (start, len) = self.span_range(x, y, count)?;
+        let row = self.buf.get_mut(start..start + len * 4)?;
+        Some(row.as_chunks_mut::<4>().0)
+    }
+
     /// The same surface with a second buffer, so a cross-fade can blend.
     ///
     /// Opt-in because it doubles the memory, and only a cross-fade uses it.
@@ -52,14 +82,9 @@ impl MemorySurface {
         self.size.w as usize * self.format.bytes_per_pixel()
     }
 
-    /// Overwrite every pixel with `color`.
-    ///
-    /// Not part of [`Surface`]: a real backend clears by drawing, and offering
-    /// a trait method for it would invite callers to clear a framebuffer that
-    /// is about to be fully repainted anyway -- which on a non-cacheable
-    /// mapping is the most expensive thing they could do. It exists here
-    /// because a host-side buffer genuinely does need resetting when the scene
-    /// it was showing is replaced.
+    /// Overwrite every pixel with `color`. Not part of [`Surface`], where it
+    /// would invite clearing a framebuffer that is about to be fully repainted;
+    /// a host-side buffer does need resetting when its scene is replaced.
     pub fn clear(&mut self, color: Color) {
         let bpp = self.format.bytes_per_pixel();
         let (packed, sig) = color.pack(self.format);
@@ -68,11 +93,9 @@ impl MemorySurface {
         }
     }
 
-    /// Byte offset and pixel count of the on-surface part of a span.
-    ///
-    /// Returns `None` when none of it lands. The renderer has already clipped,
-    /// so this is belt and braces -- but `Surface` is a public trait anyone may
-    /// call directly, and no caller may be able to make this panic.
+    /// Byte offset and pixel count of the on-surface part of a span, or `None`
+    /// when none of it lands. `Surface` is a public trait anyone may call
+    /// directly, so an unclipped span must not panic.
     fn span_range(&self, x: i32, y: i32, count: usize) -> Option<(usize, usize)> {
         let x = usize::try_from(x).ok()?;
         let y = usize::try_from(y).ok()?;
@@ -88,6 +111,20 @@ impl MemorySurface {
     }
 }
 
+/// Blend `src` into a surface of any format through its rows, as the
+/// trait's own `blend_span` does.
+fn blend_through_row(surface: &mut MemorySurface, x: i32, y: i32, src: &[Color]) {
+    let format = surface.format;
+    let bpp = format.bytes_per_pixel();
+    let (Ok(start), Some(row)) = (usize::try_from(x), surface.row_mut(y)) else {
+        return;
+    };
+    for (cell, color) in row.chunks_exact_mut(bpp).skip(start).zip(src) {
+        let (packed, sig) = color.over(Color::unpack(cell, format)).pack(format);
+        cell[..sig].copy_from_slice(&packed[..sig]);
+    }
+}
+
 impl Surface for MemorySurface {
     fn size(&self) -> Size {
         self.size
@@ -97,9 +134,8 @@ impl Surface for MemorySurface {
         self.format
     }
 
-    /// Both of the ones a plain buffer earns, and neither of them by
-    /// accident: the pixels can be read back because they are right there,
-    /// and they survive a present because nothing happens on one.
+    /// Read-back and retained content, which a plain buffer has for free, plus
+    /// scratch when a second buffer was asked for.
     fn caps(&self) -> Caps {
         let base = Caps::READ_BACK | Caps::RETAINS_CONTENT;
         if self.scratch.is_some() {
@@ -110,18 +146,21 @@ impl Surface for MemorySurface {
     }
 
     fn with_scratch(&mut self, alpha: u8, draw: &mut dyn FnMut(&mut dyn Surface)) -> bool {
-        let Some(mut buf) = self.scratch.take() else {
+        let Some(buf) = self.scratch.take() else {
             return false;
         };
         // Drawn into a surface of its own so the renderer sees an ordinary
         // target, then blended back a pixel at a time.
         let mut into = Self {
-            buf: core::mem::take(&mut buf),
+            buf,
             size: self.size,
             format: self.format,
             scratch: None,
         };
-        into.clear(Color::TRANSPARENT);
+        // Seeded with the front buffer: a pixel format with no alpha cannot
+        // mark a pixel unpainted, and one that `draw` leaves alone must blend
+        // to what is already there rather than to black.
+        into.buf.copy_from_slice(&self.buf);
         draw(&mut into);
 
         let bpp = self.format.bytes_per_pixel();
@@ -144,11 +183,11 @@ impl Surface for MemorySurface {
     fn fill_span(&mut self, x: i32, y: i32, count: u32, color: Color) {
         let bpp = self.format.bytes_per_pixel();
         let (packed, sig) = color.pack(self.format);
-
-        // A negative coordinate cast to `usize` becomes an enormous positive
-        // number that happens to fail the bounds test, which is luck rather
-        // than logic -- and with overflow-checks on, a later addition to it
-        // would panic. Rejecting it here makes the rest of the function honest.
+        // Whole pixels at a time where a pixel is a word: this is every
+        // background, and most of what a frame writes.
+        if let Some(row) = self.words(x, y, count as usize) {
+            return row.fill(packed);
+        }
         let Some((start, len)) = self.span_range(x, y, count as usize) else {
             return;
         };
@@ -165,6 +204,12 @@ impl Surface for MemorySurface {
     fn blit_span(&mut self, x: i32, y: i32, src: &[Color]) {
         let bpp = self.format.bytes_per_pixel();
         let format = self.format;
+        if let Some(row) = self.words(x, y, src.len()) {
+            for (px, color) in row.iter_mut().zip(src) {
+                *px = color.pack(format).0;
+            }
+            return;
+        }
         let Some((start, len)) = self.span_range(x, y, src.len()) else {
             return;
         };
@@ -174,6 +219,22 @@ impl Surface for MemorySurface {
         for (px, color) in row.chunks_exact_mut(bpp).zip(src) {
             let (packed, sig) = color.pack(format);
             px[..sig].copy_from_slice(&packed[..sig]);
+        }
+    }
+
+    // What the default does through `row_mut`, a word at a time and
+    // without reading a pixel nothing shows through.
+    fn blend_span(&mut self, x: i32, y: i32, src: &[Color]) {
+        let format = self.format;
+        let Some(row) = self.words(x, y, src.len()) else {
+            return blend_through_row(self, x, y, src);
+        };
+        for (px, color) in row.iter_mut().zip(src) {
+            let shown = match color.is_opaque() {
+                true => *color,
+                false => color.over(Color::unpack(px, format)),
+            };
+            *px = shown.pack(format).0;
         }
     }
 
@@ -201,6 +262,78 @@ mod tests {
 
     fn surf(w: u32, h: u32) -> MemorySurface {
         MemorySurface::new(Size { w, h }, PixelFormat::Bgrx8888)
+    }
+
+    #[test]
+    fn spans_written_a_word_at_a_time_are_the_spans_written_a_byte_at_a_time() {
+        // A format two bytes wide takes the general path, and one four wide
+        // the quick one; read back, both must hold what was blended.
+        let inks = [
+            Color::rgb(200, 100, 50),
+            Color::rgba(10, 250, 90, 128),
+            Color::rgba(255, 255, 255, 1),
+            Color::TRANSPARENT,
+        ];
+        for format in [PixelFormat::Bgrx8888, PixelFormat::Rgbx8888] {
+            let mut s = MemorySurface::new(Size { w: 8, h: 2 }, format);
+            let under = Color::rgb(40, 80, 160);
+            s.fill_span(1, 1, 6, under);
+            s.blit_span(2, 1, &inks[..2]);
+            s.blend_span(4, 1, &inks);
+            let px = |s: &MemorySurface, x: usize| {
+                Color::unpack(&s.pixels()[s.stride() + x * 4..][..4], format)
+            };
+            let opaque = |c: Color| Color::rgb(c.r, c.g, c.b);
+            assert_eq!(px(&s, 0), Color::rgb(0, 0, 0), "{format:?}");
+            assert_eq!((px(&s, 1), px(&s, 2)), (under, inks[0]));
+            assert_eq!(px(&s, 3), opaque(inks[1]), "a copied span keeps no alpha");
+            assert_eq!(px(&s, 4), inks[0]);
+            assert_eq!(px(&s, 5), opaque(inks[1].over(under)));
+            assert_eq!(px(&s, 6), opaque(inks[2].over(under)));
+            // Past the end of the row is dropped, not wrapped to the next.
+            assert_eq!(&s.pixels()[..s.stride()], &[0; 32][..]);
+            assert_eq!(
+                s.pixels()[s.stride() + 7 * 4 + 3],
+                0xff,
+                "blended, so written"
+            );
+        }
+        // And against the same thing done a byte at a time, for a few
+        // thousand colours over a few thousand others.
+        let mut seed = 0x2545_f491u32;
+        let mut next = || {
+            seed ^= seed << 13;
+            seed ^= seed >> 17;
+            seed ^= seed << 5;
+            let [r, g, b, a] = seed.to_le_bytes();
+            // Clear and solid often enough to meet both.
+            Color::rgba(r, g, b, [0, 255, a, a][(seed >> 9) as usize % 4])
+        };
+        for format in [PixelFormat::Bgrx8888, PixelFormat::Rgbx8888] {
+            let mut s = MemorySurface::new(Size { w: 64, h: 64 }, format);
+            let mut slow = vec![0u8; 64 * 64 * 4];
+            for y in 0..64 {
+                let (under, over): (Vec<Color>, Vec<Color>) =
+                    (0..64).map(|_| (next(), next())).unzip();
+                s.blit_span(0, y, &under);
+                s.blend_span(0, y, &over);
+                let row = &mut slow[y as usize * 256..][..256];
+                for ((px, under), over) in
+                    row.as_chunks_mut::<4>().0.iter_mut().zip(under).zip(over)
+                {
+                    px.copy_from_slice(&under.pack(format).0);
+                    let shown = over.over(Color::unpack(px, format));
+                    px.copy_from_slice(&shown.pack(format).0);
+                }
+            }
+            assert!(s.pixels() == &slow[..], "{format:?}");
+        }
+        assert!(MemorySurface::try_new(Size { w: 4, h: 4 }, PixelFormat::Rgb565).is_some());
+        let vast = Size {
+            w: u32::MAX,
+            h: u32::MAX,
+        };
+        assert!(MemorySurface::try_new(vast, PixelFormat::Bgrx8888).is_none());
     }
 
     #[test]

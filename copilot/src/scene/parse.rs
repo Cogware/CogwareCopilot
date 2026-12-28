@@ -1,18 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Turning a token stream into a [`Value`] tree.
 //!
-//! A recursive-descent parser over [`super::lex::Lexer`]. It is deliberately strict
-//! about structure and deliberately lax about two things JSON forbids —
-//! trailing commas, and comments anywhere whitespace is allowed — because the
-//! format exists to be hand-edited.
-//!
-//! # Why the recursion is bounded
-//!
-//! A scene file is untrusted input as far as this crate is concerned: it can
-//! arrive from an SD card someone else wrote. `[[[[[...` nested a few thousand
-//! deep would overflow the stack, and on bare metal that is not a panic, it is
-//! a silent walk into whatever is below the stack guard. [`MAX_DEPTH`] caps it
-//! at a level no honest scene reaches.
+//! A recursive-descent parser over [`super::lex::Lexer`], strict about
+//! structure and lax about the two things a hand-edited file needs: trailing
+//! commas, and comments anywhere whitespace is allowed. Recursion is capped at
+//! [`MAX_DEPTH`], because on bare metal a stack overflow is not a panic but a
+//! silent walk into whatever lies below the stack.
 
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
@@ -21,9 +14,6 @@ use super::lex::{LexError, Lexer, Spanned, Token};
 use super::value::Value;
 
 /// How deeply arrays and objects may nest before the document is rejected.
-///
-/// A widget tree that is 64 deep is already pathological; the limit exists to
-/// bound stack use, not to express a design opinion.
 pub const MAX_DEPTH: u32 = 64;
 
 /// Why a document could not be parsed.
@@ -67,12 +57,7 @@ impl From<LexError> for ParseError {
     }
 }
 
-/// Parse a document into a [`Value`] tree.
-///
-/// # Errors
-///
-/// Returns [`ParseError`] for malformed input, and does not panic on any
-/// input a caller can supply.
+/// Parse a document into a [`Value`] tree, without panicking on any input.
 pub fn parse(src: &str) -> Result<Value, ParseError> {
     let mut p = Parser {
         lexer: Lexer::new(src),
@@ -303,10 +288,8 @@ mod tests {
 
     #[test]
     fn a_float_beyond_i64_is_not_an_integer() {
-        assert_eq!(parse("1e300").unwrap().as_i64(), None);
+        assert_eq!(parse("1e30").unwrap().as_i64(), None);
     }
-
-    // --- rejection ---
 
     #[test]
     fn trailing_content_is_rejected() {

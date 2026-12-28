@@ -2,19 +2,9 @@
 //! Colour, and the one place the crate converts to a backend's pixel layout.
 //!
 //! Everything composites in straight (non-premultiplied) 8-bit RGBA and
-//! converts once, when a span reaches the surface. Keeping one internal
-//! representation is what lets a widget be written without knowing whether it
-//! will end up on a 16-bit SPI panel or a 32-bit framebuffer.
-//!
-//! # Why not premultiplied alpha
-//!
-//! Premultiplied is the better choice for a compositor that blends many layers
-//! per pixel, because it turns `src over dst` into one multiply-add. This
-//! crate blends at most a couple of layers per pixel — a widget over its own
-//! background — and scene files are written by hand, where `#ff0000` with 50%
-//! alpha meaning "half-transparent red" is far less surprising than the
-//! premultiplied `#800000`. Correctness for the person editing the file won a
-//! cycle count that does not matter at this depth.
+//! converts once, when a span reaches the surface. Straight rather than
+//! premultiplied because scene files are written by hand, where `#ff0000` at
+//! half alpha should mean half-transparent red.
 
 use crate::PixelFormat;
 
@@ -66,11 +56,8 @@ impl Color {
         self.a == 255
     }
 
-    /// Composite `self` over `dst` using source-over.
-    ///
-    /// The divide is by 255 rather than 256 so that 255 maps to exactly 1.0;
-    /// the `+ 128` and the extra shift are the usual rounding trick that makes
-    /// `x * 255 / 255 == x` hold for every input without a division.
+    /// Composite `self` over `dst` using source-over, rounded so that full
+    /// alpha maps to exactly 1.0.
     #[must_use]
     pub const fn over(self, dst: Self) -> Self {
         if self.is_opaque() {
@@ -90,14 +77,10 @@ impl Color {
         }
     }
 
-    /// Read a pixel back out of a backend's layout.
-    ///
-    /// The inverse of [`Self::pack`], for blending an antialiased edge over
-    /// what is already on the surface. Alpha comes back opaque: a framebuffer
-    /// has no alpha channel, and what is in it is what is on the panel.
-    /// `Rgb565` widens each channel by repeating its top bits into the
-    /// bottom, so that full white reads back as full white rather than as
-    /// 248, 252, 248.
+    /// Read a pixel back out of a backend's layout, the inverse of
+    /// [`Self::pack`]. Alpha comes back opaque, and `Rgb565` repeats each
+    /// channel's top bits into the bottom so that full white reads back as full
+    /// white.
     #[must_use]
     pub fn unpack(bytes: &[u8], format: PixelFormat) -> Self {
         match format {
@@ -175,7 +158,6 @@ pub fn parse_hex(s: &str) -> Option<Color> {
     let start = if bytes.first() == Some(&b'#') { 1 } else { 0 };
     let hex_len = bytes.len() - start;
 
-    // Only 3, 4, 6, or 8 hex digits are valid CSS hex forms.
     let (r, g, b, a) = match hex_len {
         3 => {
             let r = hex_nibble(bytes[start])?;
@@ -209,6 +191,7 @@ pub fn parse_hex(s: &str) -> Option<Color> {
     Some(Color::rgba(r, g, b, a))
 }
 
+/// One channel of source-over: `src` at alpha `a` over `dst` at `inv`.
 const fn blend(src: u8, dst: u8, a: u32, inv: u32) -> u8 {
     ((src as u32 * a + dst as u32 * inv + 127) / 255) as u8
 }
@@ -281,7 +264,8 @@ mod hex_tests {
 
     #[test]
     fn the_hash_is_optional_and_case_is_ignored() {
-        assert_eq!(parse_hex("FF00ff"), parse_hex("#ff00FF"));
+        assert_eq!(parse_hex("FF00ff"), Some(Color::rgb(255, 0, 255)));
+        assert_eq!(parse_hex("#ff00FF"), Some(Color::rgb(255, 0, 255)));
     }
 
     #[test]

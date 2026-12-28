@@ -1,39 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! A menu of the display's own settings, built from the bus spec.
 //!
-//! [`cogware_can::config`] describes every setting a display holds well enough
-//! to draw a form from: its kind, its unit, its range, its default and a line
-//! saying what it is for. That description exists so that this crate does not
-//! have to hardcode one, and this module is where it is taken up -- a rig says
-//! `{"name": "settings", "from": "config"}` and gets a menu of the lot, which
-//! grows a row the day the spec grows a setting and needs no edit here.
-//!
-//! ```ignore
-//! let mut m = Menu::from_config("settings", "Display");   // build it
-//! m.press(Button::Centre);                                // driver edits it
-//! m.press(Button::Right);
-//! m.apply_config();                                       // write it back
-//! ```
-//!
-//! # Why values are written back rather than through
-//!
-//! A [`Setting`](cogware_can::config::Setting) is live: writing one takes
-//! effect the next time the firmware reads it. Writing on every press would
-//! mean a driver scrolling the brightness swept the backlight through every
-//! value on the way, and an editor previewing a menu would reconfigure the
-//! machine it is running on. [`Menu::apply_config`] is one call at the point
-//! the host decides the change is meant, and [`Menu::load_config`] is the
-//! other direction, for a menu opening on what the settings actually hold.
-//!
-//! # Physical units, not counts
-//!
-//! The spec stores fixed point -- brightness is 0..=1000 because percent has
-//! a scale of ten -- and a menu shows what a person reads, so an item's
-//! number is `counts / unit.scale`. The conversion is the only arithmetic
-//! here and it is undone exactly on the way back.
+//! [`cogware_can::config`] describes every setting well enough to draw a form
+//! from, so a rig that says `{"name": "settings", "from": "config"}` gets a row
+//! per setting, shown in physical units rather than counts. Values are written
+//! back only by [`Menu::apply_config`], because a
+//! [`Setting`](cogware_can::config::Setting) is live and writing on every press
+//! would sweep the backlight through every value on the way.
 
 use alloc::string::String;
-use alloc::vec::Vec;
 
 use cogware_can::config::{ALL_SETTINGS, Kind as SettingKind, Setting};
 
@@ -42,11 +17,8 @@ use super::{Item, ItemKind, Menu};
 /// The name a rig's `"from"` field uses to ask for this menu.
 pub const SOURCE: &str = "config";
 
-/// What one press of a number should move it by, in physical units.
-///
-/// A hundred presses end to end. A step of one count would make `bus_timeout`
-/// -- ten million of them -- a setting nobody could reach the end of, and a
-/// step of a whole unit would make a range of two useless.
+/// What one press of a number should move it by, in physical units: a hundredth
+/// of the range, so any setting is a hundred presses end to end.
 fn step_for(min: f32, max: f32) -> f32 {
     let span = (max - min).abs();
     if span <= 0.0 {
@@ -66,20 +38,16 @@ fn physical(setting: &Setting, counts: i32) -> f32 {
 /// The inverse: what a person typed, back into the counts the spec stores.
 fn counts(setting: &Setting, value: f32) -> i32 {
     let scale = setting.unit.scale.max(1) as f32;
-    // Rounded, not truncated: 80.0 percent through a scale of ten must be
-    // 800 and not 799, however the float landed. `f32::round` is `std`, and
-    // this crate has `core`, so it is done by hand -- adding a half towards
-    // whichever side the number is on is exactly what `round` does.
+    // Rounded, not truncated: 80.0 percent through a scale of ten must be 800
+    // and not 799. `f32::round` needs `std`, so the half is added by hand.
     let raw = value * scale;
     let rounded = if raw < 0.0 { raw - 0.5 } else { raw + 0.5 } as i32;
     rounded.clamp(setting.min, setting.max)
 }
 
-/// One menu row for one setting, holding the value the setting holds now.
-///
-/// The item's `name` is the setting's `key`, which is what lets
-/// [`Menu::apply_config`] find its way back without a table of its own -- and
-/// what a host reads a value by, exactly as it does for a hand-written menu.
+/// One menu row for one setting, holding the value the setting holds now. The
+/// item's `name` is the setting's `key`, which is how [`Menu::apply_config`]
+/// finds its way back.
 #[must_use]
 pub fn item_for(setting: &'static Setting) -> Item {
     // The label is the key made readable: the spec's `doc` is a whole
@@ -106,22 +74,22 @@ pub fn item_for(setting: &'static Setting) -> Item {
                 physical(setting, setting.min),
                 physical(setting, setting.max),
             );
-            Item::number(
+            let mut item = Item::number(
                 setting.key,
                 label,
                 physical(setting, setting.get()),
                 min,
                 max,
                 step_for(min, max),
-            )
+            );
+            item.unit = setting.unit.symbol.into();
+            item
         }
     }
 }
 
-/// `shift_light_rpm` as `Shift light rpm`.
-///
-/// The spec's keys are the stable identifiers a blob travels under and are
-/// spelt for a machine; a driver reading the screen is not that machine.
+/// `shift_light_rpm` as `Shift light rpm`: the spec's keys are spelt for a
+/// machine.
 fn label_for(key: &str) -> String {
     let mut out = String::with_capacity(key.len());
     for (i, c) in key.chars().enumerate() {
@@ -148,13 +116,9 @@ impl Menu {
         menu
     }
 
-    /// Write every item back to the setting with its name.
-    ///
-    /// Returns how many settings actually changed, so a host can skip saving
-    /// a config blob nobody touched. Items naming nothing in the spec -- a
-    /// hand-written row mixed in, or a setting this build does not have -- are
-    /// skipped rather than refused, the same way a config blob's unknown keys
-    /// are.
+    /// Write every item back to the setting with its name, returning how many
+    /// settings changed. Items naming nothing in the spec are skipped rather
+    /// than refused.
     pub fn apply_config(&self) -> usize {
         let mut changed = 0;
         for item in self.items() {
@@ -180,23 +144,23 @@ impl Menu {
         changed
     }
 
-    /// Set every item from the setting with its name.
-    ///
-    /// The other direction, for a menu opening on what the display actually
-    /// holds rather than on what it held when the menu was built. Returns how
-    /// many items moved.
+    /// Set every item from the setting with its name, returning how many items
+    /// moved.
     pub fn load_config(&mut self) -> usize {
         let mut moved = 0;
-        // Replaced wholesale rather than poked field by field: `Item::number`
-        // is where the clamping and the ordering of a range live, and doing
-        // it again here is how the two drift apart.
-        let refreshed: Vec<Option<Item>> = self
-            .items()
-            .iter()
-            .map(|i| cogware_can::config::by_key(&i.name).map(item_for))
-            .collect();
-        for (item, fresh) in self.items_mut().iter_mut().zip(refreshed) {
-            let Some(fresh) = fresh else { continue };
+        // Rebuilt rather than poked value by value: `Item::number` is where
+        // the clamping and the ordering of a range live. The label and the
+        // step are the rig's to choose, so those two are carried over.
+        for item in self.items_mut() {
+            let Some(mut fresh) = cogware_can::config::by_key(&item.name).map(item_for) else {
+                continue;
+            };
+            fresh.label.clone_from(&item.label);
+            if let (ItemKind::Number { step, .. }, ItemKind::Number { step: kept, .. }) =
+                (&mut fresh.kind, &item.kind)
+            {
+                *step = *kept;
+            }
             if *item != fresh {
                 *item = fresh;
                 moved += 1;
@@ -210,6 +174,7 @@ impl Menu {
 mod tests {
     use super::*;
     use crate::menu::{Button, Value};
+    use alloc::vec::Vec;
     use cogware_can::config;
 
     /// Serialises these tests and puts the settings back as they were found.
@@ -405,5 +370,25 @@ mod tests {
         assert!(step_for(5.0, 5.0) > 0.0);
         assert!(step_for(0.0, 1.0) > 0.0);
         assert!(step_for(10.0, 0.0) > 0.0, "a reversed range still steps");
+    }
+
+    #[test]
+    fn loading_keeps_the_label_and_step_a_rig_gave_a_row() {
+        // It rebuilt the row from the spec, and a step of ten became one.
+        let _settings = Settings::take();
+        let mut m = Menu::new("m", "M");
+        let mut row = item_for(&config::BRIGHTNESS);
+        row.label = "Lights off".into();
+        if let ItemKind::Number { step, .. } = &mut row.kind {
+            *step = 10.0;
+        }
+        m.push(row);
+        config::BRIGHTNESS.set(500);
+        assert_eq!(m.load_config(), 1);
+        assert_eq!(m.items()[0].label, "Lights off");
+        assert_eq!(m.value("brightness"), Some(Value::Number(50.0)));
+        m.press(Button::Centre);
+        m.press(Button::Right);
+        assert_eq!(m.value("brightness"), Some(Value::Number(60.0)));
     }
 }

@@ -7,70 +7,33 @@
 //! quadratic and cubic curves are indistinguishable from them anyway.
 
 /// How a value moves between its endpoints over an animation's run.
-///
-/// Each variant encodes a deterministic mapping from normalised time to
-/// normalised progress. The mapping is always a pure polynomial (or a
-/// piecewise polynomial) in `t`, so no transcendental or library calls are
-/// required — this keeps the module usable in `#![no_std]` environments
-/// where `core` provides no `sin`, `cos`, `powf`, or `sqrt`.
-///
-/// The `#[non_exhaustive]` marker lets future revisions add new curves
-/// without breaking downstream `match` statements.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 #[non_exhaustive]
 pub enum Easing {
     /// Constant rate: progress tracks time one-for-one.
-    ///
-    /// This is the default because it is the only variant that is both
-    /// identity and the neutral element for composition — useful when a
-    /// scene file omits an easing and the author expects "no easing".
     #[default]
     Linear,
 
-    /// Slow to start, quadratic: progress accelerates from rest.
-    ///
-    /// The `t*t` shape gives zero derivative at `t = 0`, so an object
-    /// begins at rest and speeds up — the natural feel for a launch.
+    /// Slow to start, quadratic.
     InQuad,
 
-    /// Slow to stop, quadratic: progress decelerates into the end.
-    ///
-    /// The `1 - (1-t)^2` shape gives zero derivative at `t = 1`, so an
-    /// object arrives gently rather than slamming into the target.
+    /// Slow to stop, quadratic.
     OutQuad,
 
-    /// Slow at both ends, quadratic: ease-in then ease-out.
-    ///
-    /// The piecewise form keeps the curve `C^1` at the midpoint while
-    /// remaining a low-degree polynomial on each side, which is cheap
-    /// to evaluate on embedded targets.
+    /// Slow at both ends, quadratic.
     InOutQuad,
 
-    /// Slow to start, cubic — more pronounced than [`Self::InQuad`].
-    ///
-    /// The `t^3` shape has a flatter start than `t^2`, giving a longer
-    /// "held" feel before motion becomes visible.
+    /// Slow to start, cubic: a longer hold than [`Self::InQuad`].
     InCubic,
 
     /// Slow to stop, cubic.
-    ///
-    /// The `1 - (1-t)^3` shape has a flatter end than [`Self::OutQuad`], so
-    /// the deceleration feels more deliberate.
     OutCubic,
 
     /// Slow at both ends, cubic.
-    ///
-    /// The piecewise cubic is the standard "smooth" easing in most
-    /// animation toolkits; it is `C^1` at the midpoint and has zero
-    /// slope at both endpoints.
     InOutCubic,
 
-    /// Jumps to the end value immediately and stays there.
-    ///
-    /// This is not a smooth curve but a hard cut: for any `t < 1.0`
-    /// the progress is `0.0`, and at `t == 1.0` it snaps to `1.0`.
-    /// Useful for toggles and discrete state changes that should not
-    /// animate.
+    /// Holds the start value until the very end, then jumps: for a change that
+    /// should not animate.
     Step,
 }
 
@@ -124,15 +87,6 @@ impl Easing {
     }
 
     /// Parse the name a scene file uses.
-    ///
-    /// Accepts exactly: `"linear"`, `"in_quad"`, `"out_quad"`,
-    /// `"in_out_quad"`, `"in_cubic"`, `"out_cubic"`, `"in_out_cubic"`,
-    /// `"step"`. Returns `None` for anything else, including empty
-    /// strings and names with different casing or whitespace.
-    ///
-    /// The match is exhaustive over the known set; any unrecognised
-    /// string falls through to `None` so that a malformed scene file
-    /// degrades gracefully rather than panicking.
     pub fn parse(name: &str) -> Option<Self> {
         match name {
             "linear" => Some(Easing::Linear),

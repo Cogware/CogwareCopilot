@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! What a backend can do that the renderer may not otherwise assume.
 //!
-//! Only [`Caps::RETAINS_CONTENT`] changes what the renderer does:
-//! [`crate::render::frame()`] branches on it to choose between repainting the
-//! damage and repainting the screen. The other two are declarations for the
-//! host to read. [`Caps::NONE`] is the conservative answer to all three.
+//! [`Caps::RETAINS_CONTENT`] decides whether [`crate::render::frame()`]
+//! repaints the damage or the screen, [`Caps::SCRATCH`] whether a cross-fade
+//! can blend, and [`Caps::READ_BACK`] whether a light too faint to show
+//! without blending is drawn at all. The other is a declaration for the
+//! host to read.
 
 use core::fmt;
 use core::ops::{BitOr, BitOrAssign};
@@ -20,11 +21,10 @@ impl Caps {
     /// No capability at all: the safe assumption about an unknown backend.
     pub const NONE: Self = Self(0);
 
-    /// Pixels already on the surface can be read back.
-    ///
-    /// Set this when [`Surface::row_mut`] returns rows, or when
-    /// [`Surface::blend_span`] genuinely composites. It reports that state
-    /// rather than causing it: `blend_span` finds out for itself by asking.
+    /// Pixels already on the surface can be read back: set it when
+    /// [`Surface::row_mut`] returns rows or [`Surface::blend_span`] genuinely
+    /// composites. Without it a haze or a soft shadow under half strength,
+    /// none of which the default blend would paint, is not drawn.
     ///
     /// [`Surface::row_mut`]: super::Surface::row_mut
     /// [`Surface::blend_span`]: super::Surface::blend_span
@@ -38,10 +38,7 @@ impl Caps {
     pub const RETAINS_CONTENT: Self = Self(1 << 1);
 
     /// A second full-size buffer is available through
-    /// [`Surface::with_scratch`].
-    ///
-    /// Only a cross-fade needs it, and only a backend that has the memory to
-    /// spare should claim it. Without it a cross-fade cuts instead.
+    /// [`Surface::with_scratch`]. Without it a cross-fade cuts instead.
     ///
     /// [`Surface::with_scratch`]: super::Surface::with_scratch
     pub const SCRATCH: Self = Self(1 << 3);

@@ -9,7 +9,11 @@ pub mod lzw;
 
 use alloc::vec::Vec;
 
+use super::MAX_PIXELS;
 use crate::Color;
+
+#[cfg(test)]
+mod tests;
 
 /// Why a GIF could not be read.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -36,13 +40,11 @@ pub struct Screen {
     /// Index into the global palette used for pixels no frame covers.
     pub background: u8,
     /// The global colour table, empty if the file has none.
-    pub palette: Vec<crate::Color>,
+    pub palette: Vec<Color>,
 }
 
-/// Read the header, logical screen descriptor and global colour table.
-///
-/// Returns the parsed screen and the byte offset just past everything it
-/// consumed, so the caller can continue from there.
+/// Read the header, logical screen descriptor and global colour table,
+/// returning the screen and the byte offset just past them.
 pub fn screen(bytes: &[u8]) -> Result<(Screen, usize), GifError> {
     let magic = bytes.get(0..6).ok_or(GifError::UnexpectedEnd)?;
     if magic != b"GIF87a" && magic != b"GIF89a" {
@@ -57,7 +59,6 @@ pub fn screen(bytes: &[u8]) -> Result<(Screen, usize), GifError> {
     let width = u16::from_le_bytes([lsd[0], lsd[1]]);
     let height = u16::from_le_bytes([lsd[2], lsd[3]]);
 
-    // Zero dimensions are invalid per the GIF spec.
     if width == 0 || height == 0 {
         return Err(GifError::BadHeader);
     }
@@ -76,16 +77,8 @@ pub fn screen(bytes: &[u8]) -> Result<(Screen, usize), GifError> {
             .get(offset..offset + table_len)
             .ok_or(GifError::UnexpectedEnd)?;
 
-        let mut palette = Vec::with_capacity(entry_count);
-        for i in 0..entry_count {
-            let base = i * 3;
-            let r = table[base];
-            let g = table[base + 1];
-            let b = table[base + 2];
-            palette.push(crate::Color::rgb(r, g, b));
-        }
         offset += table_len;
-        palette
+        colors(table)
     } else {
         Vec::new()
     };
@@ -99,6 +92,16 @@ pub fn screen(bytes: &[u8]) -> Result<(Screen, usize), GifError> {
         },
         offset,
     ))
+}
+
+/// A colour table's RGB triples as colours.
+fn colors(table: &[u8]) -> Vec<Color> {
+    table
+        .as_chunks::<3>()
+        .0
+        .iter()
+        .map(|c| Color::rgb(c[0], c[1], c[2]))
+        .collect()
 }
 
 /// One frame of an animation, already composited onto the logical screen.
@@ -132,30 +135,22 @@ enum Disposal {
     Previous,
 }
 
-/// Longest animation this decoder will assemble, in frames.
-///
-/// A GIF can declare an unbounded loop of frames and each one costs a full
-/// screen of RGBA. The cap is what stops a malicious file from exhausting a
-/// fixed heap; 512 frames at 20 fps is twenty-five seconds, far more than any
-/// dashboard ornament needs.
+/// Longest animation this decoder will assemble, in frames. Each frame costs a
+/// full screen of RGBA, and the cap is what stops a file exhausting a fixed
+/// heap.
 pub const MAX_FRAMES: usize = 512;
 
-/// Decode a whole GIF into composited frames.
+/// How long a frame with a zero or absent delay is shown, in microseconds.
 ///
-/// Every frame is returned full-screen with disposal already applied, so a
-/// caller can show frame *n* without having replayed frames 0..n. That costs
-/// memory and buys the thing that actually matters here: seeking to a frame is
-/// an index, not a replay, and a widget can be handed one frame per tick with
-/// no decoder state between them.
-///
-/// # Errors
-///
-/// See [`GifError`]. This function does not panic on any input.
+/// It means "as fast as sensible"; browsers settled on 100 ms, and anything
+/// shorter runs the animation at frame rate.
+pub(crate) const DEFAULT_DELAY_US: u64 = 100_000;
+
+/// Decode a whole GIF into full-screen frames with disposal already applied, so
+/// showing frame *n* is an index rather than a replay. No input panics.
 pub fn decode(bytes: &[u8]) -> Result<Animation, GifError> {
     let (scr, mut at) = screen(bytes)?;
-    let px = (scr.width as usize)
-        .checked_mul(scr.height as usize)
-        .ok_or(GifError::BadHeader)?;
+    let px = pixel_count(scr.width as usize, scr.height as usize)?;
 
     // The canvas frames are composited onto, and the copy kept for
     // Disposal::Previous.
@@ -231,6 +226,13 @@ pub fn decode(bytes: &[u8]) -> Result<Animation, GifError> {
     })
 }
 
+/// `w * h`, refused when it is more than a decoder should allocate for.
+fn pixel_count(w: usize, h: usize) -> Result<usize, GifError> {
+    w.checked_mul(h)
+        .filter(|n| *n <= MAX_PIXELS)
+        .ok_or(GifError::BadHeader)
+}
+
 /// Walk a chain of length-prefixed sub-blocks, returning the offset past it.
 fn skip_blocks(bytes: &[u8], mut at: usize) -> Result<usize, GifError> {
     loop {
@@ -261,8 +263,11 @@ fn gather(bytes: &[u8], mut at: usize) -> Result<(Vec<u8>, usize), GifError> {
     }
 }
 
-#[allow(clippy::too_many_arguments)] // Every one is a distinct GIF concept;
-// bundling them into a struct would only move the argument list somewhere else.
+/// Decode the image at `at` onto the canvas and push the composited frame,
+/// returning the offset just past it.
+// Every argument is a distinct GIF concept; bundling them into a struct would
+// only move the list somewhere else.
+#[allow(clippy::too_many_arguments)]
 fn image(
     bytes: &[u8],
     mut at: usize,
@@ -284,17 +289,15 @@ fn image(
 
     let local = packed & 0x80 != 0;
     let interlaced = packed & 0x40 != 0;
-    let palette = if local {
+    let local_palette;
+    let palette: &[Color] = if local {
         let n = 2usize << (packed & 0x07);
         let raw = bytes.get(at..at + n * 3).ok_or(GifError::UnexpectedEnd)?;
         at += n * 3;
-        raw.as_chunks::<3>()
-            .0
-            .iter()
-            .map(|c| Color::rgb(c[0], c[1], c[2]))
-            .collect()
+        local_palette = colors(raw);
+        &local_palette
     } else {
-        scr.palette.clone()
+        &scr.palette
     };
     if palette.is_empty() {
         return Err(GifError::BadHeader);
@@ -304,7 +307,7 @@ fn image(
     at += 1;
     let (data, next) = gather(bytes, at)?;
 
-    let count = fw.checked_mul(fh).ok_or(GifError::BadHeader)?;
+    let count = pixel_count(fw, fh)?;
     let indices = lzw::decode(min_code_size, &data, count)?;
 
     if disposal == Disposal::Previous {
@@ -338,10 +341,8 @@ fn image(
 
     frames.push(Frame {
         pixels: canvas.to_vec(),
-        // A zero or absent delay means "as fast as sensible"; browsers settled
-        // on 100ms and so does this, or an animation runs at frame rate.
         delay_us: if delay_cs == 0 {
-            100_000
+            DEFAULT_DELAY_US
         } else {
             u64::from(delay_cs) * 10_000
         },
@@ -365,7 +366,6 @@ fn image(
 /// Map an interlaced row index to its position on the screen.
 fn deinterlace(row: usize, height: usize) -> usize {
     let p1 = height.div_ceil(8);
-    let p2 = height.div_ceil(8).max(1);
     let g2 = if height > 4 {
         (height - 4).div_ceil(8)
     } else {
@@ -376,7 +376,6 @@ fn deinterlace(row: usize, height: usize) -> usize {
     } else {
         0
     };
-    let _ = p2;
     if row < p1 {
         row * 8
     } else if row < p1 + g2 {

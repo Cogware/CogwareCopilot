@@ -2,27 +2,21 @@
 //! What a display shows while it waits on the server's radios, and what it
 //! shows when the wait comes to nothing.
 //!
-//! The aerials belong to the server, which on this car is the board with no
-//! screen and no buttons. So a display is where somebody asks for a radio, and
-//! it is also the only place they can be told what happened -- including that
-//! nothing did. A request that simply returns to the menu with the radio still
-//! off is a car that has quietly refused and not said so.
-//!
-//! Hence two states and no third. While the server is thinking there is a
-//! throbber, because the honest thing to show for "we do not know yet" is
-//! movement without a figure: a bar would have to invent a percentage of
-//! something that has no parts. When it goes wrong there are words saying
-//! which of the ways it went wrong, because "it did not work" leaves a person
-//! with nothing to do next, and "the radio would not start" and "the server
-//! refused" call for quite different things.
+//! The aerials belong to the server, which has no screen, so a display is the
+//! only place somebody can be told what became of a request -- including that
+//! nothing did. While the server is thinking there is a throbber rather than
+//! a bar, which would have to invent a percentage of something with no parts.
+//! When it goes wrong there are words saying which way, because "the radio
+//! would not start" and "the server refused" call for different things.
 
 use super::draw::draw_text;
+use super::raster::fill_rect;
+use crate::Rect;
 use crate::color::Color;
 use crate::font::Font;
 use crate::surface::Surface;
 use crate::trig::TURN;
 use crate::widget::{Align, VAlign};
-use crate::Rect;
 
 /// The ground the notice sits on.
 const GROUND: Color = Color::rgb(10, 12, 16);
@@ -37,16 +31,14 @@ const WARN: Color = Color::rgb(255, 176, 64);
 
 /// How much of the ring the throbber's lit part covers, in brads.
 ///
-/// An eighth of a turn. Long enough to be seen moving at a glance, short
-/// enough that it never looks like a ring that has simply been drawn wrong.
+/// Long enough to be seen moving at a glance, short enough that it never
+/// looks like a ring that has simply been drawn wrong.
 const SWEEP: i32 = TURN / 8;
 
 /// Brads the throbber advances per tick.
 ///
-/// A tick is one call, so this is per frame rather than per unit of time, and
-/// a display drawing faster spins it faster. That is the right way round: the
-/// throbber's job is to show the display is still alive, and one that crawled
-/// on a busy panel would be saying the opposite.
+/// Per frame rather than per unit of time, so a display drawing faster spins
+/// it faster: the throbber's job is to show the display is still alive.
 const STEP: i32 = TURN / 48;
 
 /// Where a request has got to, as far as drawing it is concerned.
@@ -65,13 +57,15 @@ pub enum Step<'a> {
 /// Draw the notice across the middle of `at`.
 ///
 /// `what` is what was asked for, in words a person would use -- "Turning on
-/// Bluetooth", "Pairing" -- and is shown in both states, so a fault is still
+/// Bluetooth", "Pairing" -- and is shown in both states, so a fault stays
 /// attached to the thing that suffered it.
-///
-/// A band rather than the whole panel, for the same reason as the notice about
-/// a put-back update: the car is working, and this is a conversation about one
-/// setting rather than a reason to take the instruments away.
-pub fn overlay<S: Surface + ?Sized>(surface: &mut S, at: Rect, font: &Font<'_>, what: &str, step: Step<'_>) {
+pub fn overlay<S: Surface + ?Sized>(
+    surface: &mut S,
+    at: Rect,
+    font: &Font<'_>,
+    what: &str,
+    step: Step<'_>,
+) {
     let (w, h) = (at.size.w, at.size.h);
     if w == 0 || h == 0 {
         return;
@@ -93,11 +87,9 @@ pub fn overlay<S: Surface + ?Sized>(surface: &mut S, at: Rect, font: &Font<'_>, 
         Step::Failed(_) => WARN,
     };
 
-    for row in 0..band_h as i32 {
-        surface.fill_span(x0, band_y + row, w, GROUND);
-    }
+    fill_rect(surface, Rect::new(x0, band_y, w, band_h), GROUND);
     for row in [0, band_h as i32 - 1] {
-        surface.fill_span(x0, band_y + row, w, edge);
+        fill_rect(surface, Rect::new(x0, band_y + row, w, 1), edge);
     }
 
     let line = |surface: &mut S, text: &str, colour: Color, scale: u8, y: i32| {
@@ -112,6 +104,9 @@ pub fn overlay<S: Surface + ?Sized>(surface: &mut S, at: Rect, font: &Font<'_>, 
             scale,
             Align::Center,
             VAlign::Top,
+            // Smoothed always: there is no scene here to ask, and this is
+            // the small font at several times its size.
+            true,
         );
     };
 
@@ -158,6 +153,22 @@ mod tests {
     use crate::geom::Size;
     use crate::surface::PixelFormat;
     use crate::surface_mem::MemorySurface;
+
+    #[test]
+    fn a_notice_larger_than_the_surface_is_clipped_to_it() {
+        let (mut s, at) = crate::render::update::tests::overhung();
+        overlay(
+            &mut s,
+            at,
+            &default_font(),
+            "Pairing",
+            Step::Waiting { tick: 3 },
+        );
+        assert!(
+            crate::render::update::tests::count(&s.0, GROUND) > 0,
+            "the band was not drawn"
+        );
+    }
 
     fn drawn(w: u32, h: u32, step: Step<'_>) -> MemorySurface {
         let mut s = MemorySurface::new(Size { w, h }, PixelFormat::Bgrx8888);
@@ -223,7 +234,13 @@ mod tests {
         // whole turn, but `TURN` more ticks always adds a whole multiple of
         // `TURN` brads and so lands on the same angle.
         let a = drawn(480, 480, Step::Waiting { tick: 3 });
-        let b = drawn(480, 480, Step::Waiting { tick: 3 + TURN as u32 });
+        let b = drawn(
+            480,
+            480,
+            Step::Waiting {
+                tick: 3 + TURN as u32,
+            },
+        );
         assert_eq!(digest(&a), digest(&b), "the throbber did not wrap");
     }
 
@@ -247,7 +264,10 @@ mod tests {
 
     #[test]
     fn the_band_stays_inside_a_round_gauge() {
-        for step in [Step::Waiting { tick: 5 }, Step::Failed("the server refused")] {
+        for step in [
+            Step::Waiting { tick: 5 },
+            Step::Failed("the server refused"),
+        ] {
             let (w, h) = (480, 480);
             let s = drawn(w, h, step);
             let (first, last) = rows_touched(&s, w, h);
@@ -264,7 +284,10 @@ mod tests {
                 let s = drawn(w, h, step);
                 let (first, last) = rows_touched(&s, w, h);
                 assert!(first < last, "nothing was drawn at {w}x{h}");
-                assert!(last < h, "the band ran off a {w}x{h} panel");
+                assert!(
+                    first > 0 && last < h - 1,
+                    "the band reached an edge of a {w}x{h} panel"
+                );
             }
         }
     }
@@ -273,6 +296,12 @@ mod tests {
     fn a_panel_of_no_size_draws_nothing() {
         let mut s = MemorySurface::new(Size { w: 0, h: 0 }, PixelFormat::Bgrx8888);
         let font = default_font();
-        overlay(&mut s, Rect::new(0, 0, 0, 0), &font, "Pairing", Step::Waiting { tick: 0 });
+        overlay(
+            &mut s,
+            Rect::new(0, 0, 0, 0),
+            &font,
+            "Pairing",
+            Step::Waiting { tick: 0 },
+        );
     }
 }

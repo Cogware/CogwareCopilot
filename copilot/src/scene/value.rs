@@ -3,20 +3,14 @@
 //!
 //! [`Value`] is a plain tree, not a typed scene: widgets are built from it in
 //! a second pass. Keeping the two apart means a syntax error and a schema
-//! error are reported by different code with different messages, and a scene
-//! file can carry keys this version does not understand without failing to
-//! parse — which is what makes an editor and a runtime able to disagree about
-//! their versions without breaking.
+//! error are reported separately, and a file can carry keys this version does
+//! not understand without failing to parse.
 
 use alloc::string::String;
 use alloc::vec::Vec;
 
-/// Where a value came from in the source text.
-///
-/// Byte offsets rather than line and column, because the consumer is an editor
-/// splicing text: it wants `&src[span.start..span.end]`, not a position it has
-/// to re-count the file to resolve. Absent when a `Value` was built in memory
-/// rather than parsed.
+/// Where a value sits in the source text, as byte offsets an editor can
+/// splice at: `&src[span.start..span.end]`.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub struct Span {
     /// Byte offset of the first character.
@@ -26,7 +20,7 @@ pub struct Span {
 }
 
 impl Span {
-    /// Whether this span covers no text, which is what an in-memory value has.
+    /// Whether this span covers no text.
     #[must_use]
     pub const fn is_empty(self) -> bool {
         self.start >= self.end
@@ -40,11 +34,8 @@ pub enum Value {
     Null,
     /// `true` or `false`.
     Bool(bool),
-    /// A number that was written without a fraction or exponent.
-    ///
-    /// Kept separate from [`Value::Float`] because coordinates are integers
-    /// and silently routing them through `f64` costs exactness above 2^53 for
-    /// no benefit to a layout that is measured in pixels.
+    /// A number written without a fraction or exponent, kept apart from
+    /// [`Value::Float`] so that a coordinate stays exact.
     Int(i64),
     /// A number written with a fraction or exponent, or too large for `i64`.
     Float(f64),
@@ -52,11 +43,8 @@ pub enum Value {
     Str(String),
     /// An ordered list.
     Array(Vec<Value>),
-    /// Key/value pairs, in document order.
-    ///
-    /// A `Vec` rather than a map: scene objects have a handful of keys, order
-    /// is worth preserving for diagnostics, and a hash map would mean writing
-    /// a hasher this crate does not otherwise need.
+    /// Key/value pairs, in document order. A `Vec` rather than a map: scene
+    /// objects have a handful of keys and their order is worth keeping.
     Object(Vec<(String, Value)>),
 }
 
@@ -79,11 +67,8 @@ impl Value {
         }
     }
 
-    /// This value as an integer.
-    ///
-    /// A whole-numbered [`Value::Float`] converts, because `4` and `4.0` mean
-    /// the same thing to someone hand-editing a coordinate and refusing one of
-    /// them would be a needlessly sharp edge.
+    /// This value as an integer. A whole-numbered [`Value::Float`] converts,
+    /// because `4` and `4.0` mean the same to someone typing a coordinate.
     #[must_use]
     pub fn as_i64(&self) -> Option<i64> {
         match *self {

@@ -10,3 +10,9 @@ pub mod qoi;
 pub mod table;
 
 pub use table::{AnimTable, Image, ImageTable, Scene};
+
+/// Largest image a decoder will attempt, in pixels.
+///
+/// `checked_mul` alone is not enough: `u32::MAX * u32::MAX` fits a 64-bit
+/// `usize`, and the allocation a malformed header asks for then aborts.
+const MAX_PIXELS: usize = 1 << 28;

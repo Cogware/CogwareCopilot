@@ -58,11 +58,42 @@ pub enum Primitive {
         /// [`crate::trig::TURN`] or more is the whole ring.
         sweep: i32,
     },
+    /// A rectangle whose edges fall between pixels: the end of a bar, one
+    /// cell of a segmented one.
+    ///
+    /// Only offered antialiased; a pixel an edge crosses is covered by as
+    /// much of it as lies inside.
+    Rect {
+        /// The left edge, in pixels.
+        left: f32,
+        /// The top edge, in pixels.
+        top: f32,
+        /// The right edge, in pixels, greater than `left`.
+        right: f32,
+        /// The bottom edge, in pixels, greater than `top`.
+        bottom: f32,
+    },
+    /// A rectangle with its corners rounded: a panel, a button.
+    RoundRect {
+        /// The left edge, in pixels.
+        left: f32,
+        /// The top edge, in pixels.
+        top: f32,
+        /// The right edge, in pixels.
+        right: f32,
+        /// The bottom edge, in pixels.
+        bottom: f32,
+        /// The radius of each corner, in pixels.
+        ///
+        /// Already clamped by the caller to half the shorter side.
+        radius: f32,
+    },
 }
 
 #[cfg(test)]
 mod tests {
-    use crate::render::aa::{arc, disc, line};
+    use crate::render::aa::{arc, disc, frac_rect, line};
+    use crate::render::{Resources, draw_kind, polygon};
     use crate::surface::Primitive;
     use crate::{Color, PixelFormat, Rect, Size, Surface};
     use alloc::vec::Vec;
@@ -73,6 +104,7 @@ mod tests {
     struct Accel {
         takes: Option<&'static str>,
         offered: Vec<(Primitive, Rect, Color, bool)>,
+        outlines: Vec<Vec<(f32, f32)>>,
         spans: usize,
     }
 
@@ -81,6 +113,7 @@ mod tests {
             Self {
                 takes,
                 offered: Vec::new(),
+                outlines: Vec::new(),
                 spans: 0,
             }
         }
@@ -92,6 +125,8 @@ mod tests {
                 // one, so a shape added here fails to compile until this
                 // helper knows about it -- which is the reminder we want.
                 Primitive::Arc { .. } => "arc",
+                Primitive::Rect { .. } => "rect",
+                Primitive::RoundRect { .. } => "round rect",
             }
         }
     }
@@ -116,7 +151,31 @@ mod tests {
             self.offered.push((p, area, c, aa));
             self.takes == Some(Self::kind(&p))
         }
+        fn draw_outline(&mut self, points: &[(f32, f32)], _: Rect, _: Color, _: bool) -> bool {
+            self.outlines.push(points.to_vec());
+            self.takes == Some("outline")
+        }
         fn present(&mut self, _damage: Option<Rect>) {}
+    }
+
+    /// Draw a rounded panel over most of the surface.
+    fn round_panel(s: &mut Accel) {
+        let (images, anims) = (
+            crate::asset::ImageTable::new(),
+            crate::asset::AnimTable::new(),
+        );
+        let res = Resources {
+            images: &images,
+            anims: &anims,
+            font: &crate::font::default_font(),
+            menus: &[],
+            fonts: &[],
+        };
+        let kind = crate::Kind::RoundRect {
+            background: Color::WHITE,
+            outline: crate::widget::outline::Outline::boxed(90),
+        };
+        draw_kind(s, &kind, Rect::new(4, 4, 40, 20), AREA, res, true);
     }
 
     const AREA: Rect = Rect::new(0, 0, 64, 64);
@@ -323,5 +382,77 @@ mod tests {
             true,
         );
         assert_eq!(s.offered[0].1, Rect::new(0, 0, 64, 64));
+    }
+
+    #[test]
+    fn a_rounded_panel_is_offered_with_its_radius_already_clamped() {
+        let mut s = Accel::new(Some("round rect"));
+        round_panel(&mut s);
+        let want = Primitive::RoundRect {
+            left: 4.0,
+            top: 4.0,
+            right: 44.0,
+            bottom: 24.0,
+            radius: 10.0,
+        };
+        assert_eq!(s.offered[0].0, want);
+        assert_eq!(s.spans, 0, "the sampler ran as well");
+    }
+
+    #[test]
+    fn a_declined_rounded_panel_is_still_drawn() {
+        let mut s = Accel::new(None);
+        round_panel(&mut s);
+        assert_eq!(s.offered.len(), 1);
+        assert!(s.spans > 0);
+    }
+
+    #[test]
+    fn a_rectangle_between_pixels_is_offered_whole_only_when_it_is_soft() {
+        let mut s = Accel::new(Some("rect"));
+        frac_rect(&mut s, AREA, 3.2, 4.0, 9.7, 8.5, Color::WHITE, true);
+        let want = Primitive::Rect {
+            left: 3.2,
+            top: 4.0,
+            right: 9.7,
+            bottom: 8.5,
+        };
+        assert_eq!((s.offered[0].0, s.spans), (want, 0));
+        // With hard edges it is an ordinary rectangle, rounded to pixels.
+        frac_rect(&mut s, AREA, 3.2, 4.0, 9.7, 8.5, Color::WHITE, false);
+        assert_eq!(s.offered.len(), 1);
+        assert!(s.spans > 0);
+    }
+
+    #[test]
+    fn a_taken_outline_arrives_in_pixels_and_costs_no_spans() {
+        let mut s = Accel::new(Some("outline"));
+        let shape = [(0.0, 0.0), (1.0, 0.0), (0.5, 1.0)];
+        polygon(
+            &mut s,
+            Rect::new(10, 10, 21, 11),
+            AREA,
+            &shape,
+            Color::WHITE,
+            true,
+        );
+        assert_eq!(s.outlines, [[(10.0, 10.0), (30.0, 10.0), (20.0, 20.0)]]);
+        assert_eq!(s.spans, 0);
+    }
+
+    #[test]
+    fn a_declined_outline_is_still_filled() {
+        let mut s = Accel::new(None);
+        let shape = [(0.0, 0.0), (1.0, 0.0), (0.5, 1.0)];
+        polygon(
+            &mut s,
+            Rect::new(10, 10, 21, 11),
+            AREA,
+            &shape,
+            Color::WHITE,
+            true,
+        );
+        assert_eq!(s.outlines.len(), 1);
+        assert!(s.spans > 0);
     }
 }

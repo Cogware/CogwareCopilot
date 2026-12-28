@@ -2,13 +2,12 @@
 //! Antialiasing: shapes whose edge pixels are painted by how much of each the
 //! shape covers.
 //!
-//! Coverage is measured by sampling a four-by-four grid inside each pixel,
-//! rather than analytically, so every shape need only answer whether a point
-//! is inside it; the exception is a rectangle with fractional edges, whose
-//! coverage is an exact product of two overlaps. Blending needs the pixel
-//! underneath, so [`Surface::blend_span`] falls back to whole pixels where the
-//! surface cannot be read. Nothing here uses `sqrt` or `floor`, neither of
-//! which `core` offers for `f32`.
+//! Coverage is measured by sampling a four-by-four grid inside each pixel, so
+//! a shape need only answer whether a point is inside it; a rectangle with
+//! fractional edges is the exception, its coverage an exact product of two
+//! overlaps. Blending needs the pixel underneath, so [`Surface::blend_span`]
+//! falls back to whole pixels where the surface cannot be read. Nothing here
+//! uses `sqrt` or `floor`, neither of which `core` offers for `f32`.
 
 use crate::surface::Primitive;
 use crate::trig::{ONE, TURN, cos, isqrt, sin};
@@ -21,6 +20,9 @@ const SUB: i32 = 4;
 
 /// Samples per pixel, which is full coverage.
 const FULL: u32 = (SUB * SUB) as u32;
+
+/// The most pixels a [`Run`] queues before blending them.
+const RUN_LEN: usize = 128;
 
 /// The largest integer not above `v`.
 ///
@@ -48,9 +50,8 @@ pub fn round_i(v: f32) -> i32 {
 
 /// Whether `a` is strictly greater than `b`, with NaN answering no.
 ///
-/// Spelled out so that a NaN edge or radius, which fails every comparison,
-/// reads as "nothing to draw" rather than as a negated test that a reader has
-/// to think about.
+/// Spelled out so that a NaN edge or radius reads as "nothing to draw" at the
+/// call site rather than as a negated comparison.
 fn above(a: f32, b: f32) -> bool {
     a.partial_cmp(&b) == Some(core::cmp::Ordering::Greater)
 }
@@ -72,31 +73,17 @@ pub fn at_coverage(color: Color, cov: f32) -> Color {
 
 /// How many of the samples in pixel (`x`, `y`) `inside` accepts.
 ///
-/// # The unanimity shortcut
-///
-/// A shaded span is mostly interior: a ring sixteen pixels thick has fourteen
-/// pixels that are wholly covered for every two on an edge, and every one of
-/// them used to pay for sixteen `inside` calls to be told what its corners
-/// already agreed on. Probing the four corners and the centre first settles
-/// those in five, and only a pixel whose probes disagree -- an edge -- is
-/// supersampled.
-///
-/// This is exact for the shapes this module draws, which are all locally
-/// convex: a disc, a ring, a rotated rectangle. Between four corners that are
-/// all inside such a shape there is no gap, and the curvature that could hide
-/// one is bounded by the sagitta over a one-pixel chord -- about a
-/// thousandth of a pixel even for a hub of radius fourteen. The centre probe
-/// is what guards the empty case, where a feature narrower than a pixel
-/// diagonal could otherwise slip between the corners unnoticed.
-///
-/// It matters most on a target whose FPU has no divide: `inside` is several
-/// float operations, and cutting the common pixel from sixteen calls to five
-/// is the difference between a gauge that animates and one that does not.
+/// The four corners and the centre are probed first and only a pixel whose
+/// probes disagree is supersampled, which settles the interior of a span in
+/// five calls rather than sixteen. That is exact only for locally convex
+/// shapes, which a disc, a ring and a rotated rectangle all are.
 fn samples(x: i32, y: i32, inside: &impl Fn(f32, f32) -> bool) -> u32 {
     // Corners pulled a hair inwards: a probe exactly on the boundary of an
     // abutting shape belongs to neither, and would make both edges disagree.
     const E: f32 = 1.0 / 64.0;
     let (fx, fy) = (x as f32, y as f32);
+    // The centre guards the empty case, where a feature narrower than a pixel
+    // diagonal could otherwise slip between the corners unnoticed.
     let first = inside(fx + 0.5, fy + 0.5);
     let unanimous = [
         (fx + E, fy + E),
@@ -132,8 +119,11 @@ pub struct Run<'s, S: Surface + ?Sized> {
     surface: &'s mut S,
     y: i32,
     start: i32,
-    buf: [Color; 128],
+    buf: [Color; RUN_LEN],
     len: usize,
+    /// Whether every pixel queued is the first one's colour, as the inside
+    /// of a shape is, which a surface can be handed as one colour.
+    flat: bool,
 }
 
 impl<'s, S: Surface + ?Sized> Run<'s, S> {
@@ -143,8 +133,9 @@ impl<'s, S: Surface + ?Sized> Run<'s, S> {
             surface,
             y,
             start: 0,
-            buf: [Color::TRANSPARENT; 128],
+            buf: [Color::TRANSPARENT; RUN_LEN],
             len: 0,
+            flat: true,
         }
     }
 
@@ -156,17 +147,28 @@ impl<'s, S: Surface + ?Sized> Run<'s, S> {
         if self.len == 0 {
             self.start = x;
         }
+        self.flat &= color == self.buf[0] || self.len == 0;
         self.buf[self.len] = color;
         self.len += 1;
     }
 
+    /// Blend whatever is queued, and then `count` pixels of `color` from
+    /// `x`.
+    pub fn solid(&mut self, x: i32, count: u32, color: Color) {
+        self.flush();
+        self.surface.blend_run(x, self.y, count, color);
+    }
+
     /// Blend whatever is queued.
     pub fn flush(&mut self) {
-        if self.len > 0 {
+        if self.len > 1 && self.flat {
+            self.surface
+                .blend_run(self.start, self.y, self.len as u32, self.buf[0]);
+        } else if self.len > 0 {
             self.surface
                 .blend_span(self.start, self.y, &self.buf[..self.len]);
-            self.len = 0;
         }
+        (self.len, self.flat) = (0, true);
     }
 }
 
@@ -189,9 +191,8 @@ pub fn shade_row<S: Surface + ?Sized>(
     let (x0, x1) = (x0.max(clip.left()), x1.min(clip.right()));
     let mut run = Run::new(surface, y);
     for x in x0..x1 {
-        // Without antialiasing a pixel is simply in or out by its centre.
-        // Same walk, same spans, same shape -- only the edge is hard, which
-        // is what "no antialiasing" means and all it should mean.
+        // Without antialiasing a pixel is in or out by its centre: the same
+        // walk and the same shape, with only the edge hard.
         let n = if antialias {
             samples(x, y, inside)
         } else if inside(x as f32 + 0.5, y as f32 + 0.5) {
@@ -206,88 +207,6 @@ pub fn shade_row<S: Surface + ?Sized>(
         }
     }
     run.flush();
-}
-
-/// Fill the rectangle from (`x0`, `y0`) to (`x1`, `y1`), edges fractional.
-///
-/// This is what makes a bar, a chart column and a bargraph cell land where
-/// the arithmetic put them rather than on the nearest pixel: a cell that is
-/// 3.2 pixels wide is drawn three pixels wide and a fifth of a fourth, and a
-/// row of them looks even because it is. With `aa` off the edges are rounded
-/// to the nearest pixel instead, which is the old picture.
-#[allow(clippy::too_many_arguments)] // Two corners, a colour, a clip and a switch.
-pub fn frac_rect<S: Surface + ?Sized>(
-    surface: &mut S,
-    clip: Rect,
-    x0: f32,
-    y0: f32,
-    x1: f32,
-    y1: f32,
-    color: Color,
-    aa: bool,
-) {
-    // Written this way round so a NaN edge fails the test and draws nothing.
-    if color.is_transparent() || !above(x1, x0) || !above(y1, y0) {
-        return;
-    }
-    let Some(clip) = clip_to_surface(surface, clip) else {
-        return;
-    };
-    if !aa {
-        // In i64: a box at the far end of the coordinate range has edges
-        // whose difference does not fit an i32.
-        let edge = |v: f32| i64::from(round_i(v));
-        let (l, t, r, b) = (edge(x0), edge(y0), edge(x1), edge(y1));
-        let w = (r - l).clamp(0, i64::from(u32::MAX)) as u32;
-        let h = (b - t).clamp(0, i64::from(u32::MAX)) as u32;
-        if w > 0
-            && h > 0
-            && let Some(v) = Rect::new(l as i32, t as i32, w, h).intersection(clip)
-        {
-            fill_rect(surface, v, color);
-        }
-        return;
-    }
-    let rows = floor_i(y0).max(clip.top())..ceil_i(y1).min(clip.bottom());
-    let cols = floor_i(x0).max(clip.left())..ceil_i(x1).min(clip.right());
-    if rows.is_empty() || cols.is_empty() {
-        return;
-    }
-    // The columns wholly inside, which a full row fills as a span.
-    let (li, ri) = (ceil_i(x0).max(cols.start), floor_i(x1).min(cols.end));
-    for y in rows {
-        let cy = overlap(y as f32, y as f32 + 1.0, y0, y1);
-        if cy <= 0.0 {
-            continue;
-        }
-        if cy < 1.0 {
-            // A partial row: every pixel in it is an edge pixel.
-            let mut run = Run::new(surface, y);
-            for x in cols.clone() {
-                let cx = overlap(x as f32, x as f32 + 1.0, x0, x1);
-                if cx <= 0.0 {
-                    run.flush();
-                } else {
-                    run.push(x, at_coverage(color, cx * cy));
-                }
-            }
-            run.flush();
-            continue;
-        }
-        if ri > li {
-            fill_rect(surface, Rect::new(li, y, (ri - li) as u32, 1), color);
-        }
-        // The edge columns, each at most one pixel.
-        for x in [cols.start, cols.end - 1] {
-            if x >= li && x < ri {
-                continue;
-            }
-            let cx = overlap(x as f32, x as f32 + 1.0, x0, x1);
-            if cx > 0.0 {
-                surface.blend_span(x, y, &[at_coverage(color, cx)]);
-            }
-        }
-    }
 }
 
 /// Draw a line from `a` to `b`, `width` wide with round ends.
@@ -318,12 +237,9 @@ pub fn line<S: Surface + ?Sized>(
     let r = (width / 2.0).max(0.5);
     let (dx, dy) = (b.0 - a.0, b.1 - a.1);
     let len2 = dx * dx + dy * dy;
-    // Reciprocal once, not a division per sample. The projection below runs
-    // five times for every pixel the line's band covers and sixteen more for
-    // every edge pixel, and `len2` does not change across any of them. It
-    // costs nothing on a desktop, where divide is a single instruction, and a
-    // great deal on an Xtensa LX7, whose FPU has multiply and add but no
-    // divide at all -- there each one is a software routine.
+    // Reciprocal once, not a division per sample: the projection below runs
+    // at least five times for every pixel the line's band covers, and an
+    // Xtensa LX7's FPU has no divide, so each one is a software routine.
     let inv_len2 = if len2 > 0.0 { 1.0 / len2 } else { 0.0 };
     let (min_x, max_x) = (a.0.min(b.0) - r, a.0.max(b.0) + r);
     let (min_y, max_y) = (a.1.min(b.1) - r, a.1.max(b.1) + r);
@@ -333,9 +249,8 @@ pub fn line<S: Surface + ?Sized>(
         let (qx, qy) = (ex - t * dx, ey - t * dy);
         qx * qx + qy * qy <= r * r
     };
-    // The slope and the half-reach are the same on every row; only where the
-    // line crosses changes. Two more divisions lifted out of the row loop for
-    // the same reason as the one above.
+    // The slope and the half-reach are the same on every row, so their
+    // divisions are lifted out of the row loop for the same reason.
     let steep = dy.abs() >= 1e-3;
     let slope = if steep { dx / dy } else { 0.0 };
     let half_reach = r * (1.0 + slope.abs()) + 1.0;
@@ -502,214 +417,8 @@ pub fn arc<S: Surface + ?Sized>(
     }
 }
 
+mod rect;
+pub use rect::frac_rect;
+
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::{MemorySurface, PixelFormat, Size};
-
-    const W: Color = Color::WHITE;
-    const AREA: Rect = Rect::new(0, 0, 32, 32);
-
-    fn surf() -> MemorySurface {
-        MemorySurface::new(Size { w: 32, h: 32 }, PixelFormat::Bgrx8888)
-    }
-
-    /// The red channel at a pixel, which for white on black is its coverage.
-    fn level(s: &MemorySurface, x: usize, y: usize) -> u8 {
-        s.pixels()[y * s.stride() + x * 4 + 2]
-    }
-
-    #[test]
-    fn rounding_helpers_agree_with_the_mathematics_below_zero() {
-        assert_eq!(floor_i(-0.5), -1);
-        assert_eq!(floor_i(2.0), 2);
-        assert_eq!(ceil_i(-0.5), 0);
-        assert_eq!(ceil_i(2.0), 2);
-        assert_eq!(ceil_i(2.1), 3);
-        assert_eq!(round_i(-1.5), -1);
-        assert_eq!(round_i(1.5), 2);
-        assert_eq!(round_i(1.49), 1);
-    }
-
-    #[test]
-    fn a_fractional_rect_paints_its_edges_by_coverage() {
-        let mut s = surf();
-        frac_rect(&mut s, AREA, 2.5, 2.0, 5.5, 4.0, W, true);
-        assert_eq!(level(&s, 3, 2), 255, "the inside is solid");
-        assert!(
-            (120..=135).contains(&level(&s, 2, 2)),
-            "left edge {}",
-            level(&s, 2, 2)
-        );
-        assert!(
-            (120..=135).contains(&level(&s, 5, 2)),
-            "right edge {}",
-            level(&s, 5, 2)
-        );
-        assert_eq!(level(&s, 1, 2), 0);
-        assert_eq!(level(&s, 6, 2), 0);
-        assert_eq!(level(&s, 3, 4), 0, "the row below is untouched");
-    }
-
-    #[test]
-    fn a_fractional_rect_without_antialiasing_rounds_to_pixels() {
-        let mut s = surf();
-        frac_rect(&mut s, AREA, 2.5, 2.0, 5.4, 4.0, W, false);
-        assert_eq!(level(&s, 2, 2), 0, "2.5 rounds up to 3");
-        assert_eq!(level(&s, 3, 2), 255);
-        assert_eq!(level(&s, 4, 2), 255);
-        assert_eq!(level(&s, 5, 2), 0, "5.4 rounds down to 5");
-    }
-
-    #[test]
-    fn two_abutting_fractional_rects_leave_a_faint_seam() {
-        // The cell boundary at 4.3: the pixel takes 0.3 of one and 0.7 of
-        // the other. Coverage composes as alpha, so the second blend covers
-        // 0.7 of what the first left, and the seam pixel reaches 79% rather
-        // than full. That is why a bargraph with no gap between its cells
-        // keeps rounded edges: a seam is worse than a pixel of unevenness.
-        let mut s = surf();
-        frac_rect(&mut s, AREA, 1.0, 1.0, 4.3, 3.0, W, true);
-        frac_rect(&mut s, AREA, 4.3, 1.0, 8.0, 3.0, W, true);
-        let seam = level(&s, 4, 1);
-        assert!((190..=210).contains(&seam), "seam pixel {seam}");
-    }
-
-    #[test]
-    fn a_line_has_soft_edges_and_a_solid_core() {
-        let mut s = surf();
-        // Half a width of 2.5 either side of 16.5 reaches from 15.25 to
-        // 17.75: row 16 is wholly inside and rows 15 and 17 are three
-        // quarters covered.
-        line(&mut s, AREA, (3.0, 16.5), (30.0, 16.5), 2.5, W, true);
-        assert_eq!(level(&s, 16, 16), 255, "the core is solid");
-        let edge = level(&s, 16, 15);
-        assert!(edge > 0 && edge < 255, "edge {edge}");
-        assert_eq!(level(&s, 16, 14), 0);
-        assert_eq!(level(&s, 0, 16), 0, "before the start and its round cap");
-    }
-
-    #[test]
-    fn a_diagonal_line_covers_its_corner_pixels_partly() {
-        let mut s = surf();
-        line(&mut s, AREA, (1.0, 1.0), (30.0, 30.0), 1.0, W, true);
-        let on = level(&s, 15, 15);
-        let beside = level(&s, 16, 15);
-        assert!(on > 0, "nothing on the diagonal");
-        assert!(beside > 0 && beside < on, "beside {beside}, on {on}");
-    }
-
-    #[test]
-    fn a_disc_is_solid_inside_and_soft_at_the_rim() {
-        let mut s = surf();
-        // The centre sits on a pixel corner, so a radius of 5.5 cuts pixel
-        // row 10 -- which spans 5 to 6 away -- down the middle.
-        disc(&mut s, AREA, (16.0, 16.0), 5.5, W, true);
-        assert_eq!(level(&s, 16, 16), 255);
-        assert_eq!(level(&s, 16, 24), 0);
-        let rim = level(&s, 16, 10);
-        assert!(rim > 0 && rim < 255, "rim {rim}");
-    }
-
-    #[test]
-    fn an_arc_stays_within_its_sweep() {
-        let mut s = surf();
-        // A quarter turn from twelve o'clock, clockwise: the top-right.
-        let top = -(TURN / 4);
-        arc(
-            &mut s,
-            AREA,
-            (16.0, 16.0),
-            8.0,
-            12.0,
-            top,
-            TURN / 4,
-            W,
-            true,
-        );
-        assert!(level(&s, 23, 9) > 0, "the top-right quadrant is empty");
-        assert_eq!(level(&s, 9, 23), 0, "the bottom-left quadrant was painted");
-        assert_eq!(level(&s, 16, 16), 0, "the hole was painted");
-    }
-
-    #[test]
-    fn a_reflex_arc_is_the_complement_of_the_small_one() {
-        let mut s = surf();
-        let top = -(TURN / 4);
-        arc(
-            &mut s,
-            AREA,
-            (16.0, 16.0),
-            8.0,
-            12.0,
-            top,
-            TURN * 3 / 4,
-            W,
-            true,
-        );
-        assert!(level(&s, 23, 9) > 0, "top-right");
-        assert!(level(&s, 23, 23) > 0, "bottom-right");
-        assert!(level(&s, 9, 23) > 0, "bottom-left");
-        assert_eq!(level(&s, 9, 9), 0, "top-left is the part left out");
-    }
-
-    #[test]
-    fn a_full_turn_is_a_whole_ring() {
-        let mut s = surf();
-        arc(&mut s, AREA, (16.0, 16.0), 8.0, 12.0, 0, TURN, W, true);
-        for (x, y) in [(23, 9), (23, 23), (9, 23), (9, 9)] {
-            assert!(level(&s, x, y) > 0, "({x}, {y}) is empty");
-        }
-    }
-
-    #[test]
-    fn nothing_lands_outside_the_clip() {
-        let mut s = surf();
-        let clip = Rect::new(0, 0, 16, 32);
-        line(
-            &mut s,
-            AREA,
-            (2.0, 16.0),
-            (30.0, 16.0),
-            3.0,
-            Color::BLACK,
-            true,
-        );
-        line(&mut s, clip, (2.0, 16.0), (30.0, 16.0), 3.0, W, true);
-        disc(&mut s, clip, (16.0, 4.0), 6.0, W, true);
-        frac_rect(&mut s, clip, 10.0, 24.5, 30.0, 28.5, W, true);
-        for y in 0..32 {
-            for x in 16..32 {
-                assert_eq!(level(&s, x, y), 0, "({x}, {y}) was painted");
-            }
-        }
-    }
-
-    #[test]
-    fn a_surface_that_cannot_be_read_gets_whole_pixels() {
-        // The fallback in `blend_span`: half-covered or more is written
-        // solid, less is left alone.
-        struct WriteOnly(MemorySurface);
-        impl Surface for WriteOnly {
-            fn size(&self) -> Size {
-                self.0.size()
-            }
-            fn format(&self) -> PixelFormat {
-                self.0.format()
-            }
-            fn fill_span(&mut self, x: i32, y: i32, count: u32, color: Color) {
-                self.0.fill_span(x, y, count, color);
-            }
-            fn blit_span(&mut self, x: i32, y: i32, src: &[Color]) {
-                self.0.blit_span(x, y, src);
-            }
-            fn present(&mut self, _: Option<Rect>) {}
-        }
-        let mut s = WriteOnly(surf());
-        frac_rect(&mut s, AREA, 2.0, 2.0, 5.75, 3.0, W, true);
-        assert_eq!(level(&s.0, 4, 2), 255);
-        assert_eq!(level(&s.0, 5, 2), 255, "three quarters covered is written");
-        frac_rect(&mut s, AREA, 2.0, 5.0, 5.25, 6.0, W, true);
-        assert_eq!(level(&s.0, 5, 5), 0, "a quarter covered is left alone");
-    }
-}
+mod tests;

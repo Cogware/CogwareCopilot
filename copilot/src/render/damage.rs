@@ -13,15 +13,9 @@ use crate::Rect;
 
 /// How many rectangles are tracked before merging begins.
 ///
-/// Sixteen covers the instrument-cluster case — a handful of gauges plus a
-/// telltale strip — without the merge path ever running. It is a tuning
-/// constant, not a limit on what callers may mark.
-///
-/// It was eight while a moving widget marked its whole rectangle, when a
-/// frame could not produce many distinct boxes. Now that an arc and a needle
-/// each mark only the wedge they swept, a triple-buffered display repainting
-/// three frames of history has three small boxes per instrument rather than
-/// one big one — and merging those back together would hand back exactly the
+/// A tuning constant, not a limit on what callers may mark. An arc or a
+/// needle marks only the wedge it swept, so a triple-buffered display has
+/// three small boxes per instrument, and merging those would hand back the
 /// area the wedges were computed to avoid.
 pub const MAX_RECTS: usize = 16;
 
@@ -62,7 +56,7 @@ impl Damage {
     /// The single rectangle covering everything damaged, if anything is.
     ///
     /// This is what gets handed to [`crate::Surface::present`], because a
-    /// backend that flips pages or pushes a window wants one box, not eight.
+    /// backend that flips pages or pushes a window wants one box.
     #[must_use]
     pub fn bounds(&self) -> Option<Rect> {
         self.rects()
@@ -74,11 +68,8 @@ impl Damage {
 
     /// Mark `rect` as needing repaint.
     ///
-    /// Empty rectangles are ignored: a widget that resized to nothing has no
-    /// pixels to repaint, and admitting it would make [`bounds`] grow towards
-    /// a corner for no reason.
-    ///
-    /// [`bounds`]: Self::bounds
+    /// Empty rectangles are ignored: admitting one would make
+    /// [`bounds`](Self::bounds) grow towards a corner for no reason.
     pub fn add(&mut self, rect: Rect) {
         if rect.is_empty() {
             return;
@@ -137,6 +128,29 @@ impl Damage {
     }
 }
 
+impl Damage {
+    /// The same area as rectangles none of which overlaps another: each
+    /// that did is one rectangle round both, so it may take in more.
+    #[must_use]
+    pub fn apart(&self) -> Self {
+        let mut out = self.clone();
+        // Each merge leaves one fewer, so this ends.
+        'again: loop {
+            for i in 0..out.len {
+                for j in i + 1..out.len {
+                    if out.rects[i].intersects(out.rects[j]) {
+                        out.rects[i] = out.rects[i].union(out.rects[j]);
+                        out.len -= 1;
+                        out.rects[j] = out.rects[out.len];
+                        continue 'again;
+                    }
+                }
+            }
+            return out;
+        }
+    }
+}
+
 /// Pixels a union would cover that neither input did.
 ///
 /// Saturates rather than wrapping: coordinates are `i32` and a pathological
@@ -154,6 +168,31 @@ mod tests {
 
     fn r(x: i32, y: i32, w: u32, h: u32) -> Rect {
         Rect::new(x, y, w, h)
+    }
+
+    #[test]
+    fn apart_is_the_same_area_in_rectangles_that_do_not_overlap() {
+        let mut d = Damage::new();
+        // Two that overlap, one that only does once those two are one, and
+        // one off by itself, touching nothing.
+        for rect in [
+            r(0, 0, 10, 10),
+            r(8, 8, 10, 10),
+            r(16, 2, 4, 4),
+            r(40, 40, 5, 5),
+        ] {
+            d.add(rect);
+        }
+        let apart = d.apart();
+        let mut rects = apart.rects().to_vec();
+        rects.sort_by_key(|r| r.left());
+        assert_eq!(rects, [r(0, 0, 20, 18), r(40, 40, 5, 5)]);
+        // Edge to edge is not overlapping.
+        let mut d = Damage::new();
+        d.add(r(0, 0, 10, 10));
+        d.add(r(10, 0, 10, 10));
+        assert_eq!(d.apart().rects().len(), 2);
+        assert!(Damage::new().apart().is_empty());
     }
 
     #[test]

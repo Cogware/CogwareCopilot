@@ -10,6 +10,7 @@
 use alloc::vec;
 use alloc::vec::Vec;
 
+use super::MAX_PIXELS;
 use crate::Color;
 
 /// What a QOI stream says about itself.
@@ -34,20 +35,11 @@ pub enum QoiError {
     BadHeader,
     /// The stream ended in the middle of a chunk or before the last pixel.
     UnexpectedEnd,
-    /// `width * height` does not fit in a `usize` on this target.
+    /// The image is larger than this decoder will attempt.
     TooLarge,
     /// The eight-byte end marker was missing or wrong.
     BadPadding,
 }
-
-/// Largest image this decoder will attempt, in pixels.
-///
-/// `checked_mul` is not enough on its own: `u32::MAX * u32::MAX` fits in a
-/// 64-bit `usize`, so the multiply succeeds and the allocation then aborts on
-/// capacity overflow -- a panic a malformed header must not be able to
-/// trigger. 256 Mpx is far beyond any panel this crate targets and well inside
-/// what `Vec` can express on a 32-bit machine.
-const MAX_PIXELS: usize = 1 << 28;
 
 const MAGIC: &[u8; 4] = b"qoif";
 const HEADER_LEN: usize = 14;
@@ -61,14 +53,8 @@ const OP_RGB: u8 = 0xfe;
 const OP_RGBA: u8 = 0xff;
 const MASK2: u8 = 0xc0;
 
-/// Read just the header, without decoding any pixels.
-///
-/// Useful for laying out a scene before its assets have been decoded.
-///
-/// # Errors
-///
-/// [`QoiError::BadMagic`] if the stream is not QOI, [`QoiError::BadHeader`] if
-/// it is too short or describes a zero-sized image.
+/// Read just the header, without decoding any pixels. A stream too short for
+/// one, or describing a zero-sized image, is [`QoiError::BadHeader`].
 pub fn header(bytes: &[u8]) -> Result<QoiHeader, QoiError> {
     let head = bytes.get(..HEADER_LEN).ok_or(QoiError::BadHeader)?;
     if &head[..4] != MAGIC {
@@ -97,14 +83,7 @@ pub fn header(bytes: &[u8]) -> Result<QoiHeader, QoiError> {
 }
 
 /// Decode a whole QOI stream to [`Color`] pixels, row-major from the top left.
-///
-/// The result is always four channels regardless of what the header says: a
-/// three-channel image decodes with alpha 255 throughout, so callers have one
-/// layout to blit rather than two.
-///
-/// # Errors
-///
-/// See [`QoiError`]. This function does not panic on any input.
+/// The result is always four channels, and no input panics.
 pub fn decode(bytes: &[u8]) -> Result<(QoiHeader, Vec<Color>), QoiError> {
     let hdr = header(bytes)?;
 
@@ -289,8 +268,8 @@ mod tests {
 
     #[test]
     fn an_index_chunk_reads_the_running_array() {
-        let first = [1u8, 2, 3, 4];
-        let idx = hash(first) as u8;
+        // (1*3 + 2*5 + 3*7 + 4*11) % 64, worked by hand from the format.
+        let idx = 14;
         let want = Color::rgba(1, 2, 3, 4);
         let (_, px) = decode(&stream(
             3,
@@ -323,10 +302,11 @@ mod tests {
 
     #[test]
     fn luma_folds_green_into_red_and_blue() {
-        // dg = 0 (biased 32), dr-dg = 0 (biased 8), db-dg = 0 -> no change.
-        let body = [OP_RGBA, 100, 100, 100, 255, OP_LUMA | 32, 0x88];
+        // dg = +5 (biased 37), dr-dg = +1 (biased 9), db-dg = -2 (biased 6):
+        // red moves 5 + 1, green 5, blue 5 - 2.
+        let body = [OP_RGBA, 100, 100, 100, 255, OP_LUMA | 37, 0x96];
         let (_, px) = decode(&stream(2, 1, 4, &body)).unwrap();
-        assert_eq!(px[1], Color::rgb(100, 100, 100));
+        assert_eq!(px[1], Color::rgb(106, 105, 103));
     }
 
     #[test]

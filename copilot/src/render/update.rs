@@ -4,20 +4,19 @@
 //! A transfer is slow enough that a panel left showing its scene looks frozen,
 //! and a screen switched off part way through a write is the one thing the bus
 //! cannot put right afterwards. So the scene is replaced outright rather than
-//! dimmed: a dark panel that says why is unmistakably deliberate.
-//!
-//! It lives here rather than in a firmware because every display on the bus
-//! has to say the same thing — the flags it is drawn from are broadcast to all
-//! of them at once.
+//! dimmed: a dark panel that says why is unmistakably deliberate. It lives
+//! here rather than in a firmware because every display on the bus has to say
+//! the same thing.
 
-use alloc::format;
+use core::fmt::Write;
 
-use super::draw::draw_text;
+use super::draw::{TextBuf, draw_text};
+use super::raster::fill_rect;
+use crate::Rect;
 use crate::color::Color;
 use crate::font::Font;
 use crate::surface::Surface;
 use crate::widget::{Align, VAlign};
-use crate::Rect;
 
 /// The ground the notice sits on.
 const GROUND: Color = Color::rgb(10, 12, 16);
@@ -34,9 +33,8 @@ const EDGE: Color = Color::rgb(96, 106, 126);
 
 /// Draw the update notice over the whole of `at`.
 ///
-/// `mine` says whether this display is the one being written; the others are
-/// only waiting, but must not be switched off either, because the bus is
-/// carrying the image past them. `percent` is what the master last broadcast.
+/// `mine` says whether this display is the one being written, and `percent`
+/// is what the master last broadcast.
 pub fn overlay<S: Surface + ?Sized>(
     surface: &mut S,
     at: Rect,
@@ -51,9 +49,7 @@ pub fn overlay<S: Surface + ?Sized>(
     let x0 = at.origin.x;
     let y0 = at.origin.y;
 
-    for row in 0..h as i32 {
-        surface.fill_span(x0, y0 + row, w, GROUND);
-    }
+    fill_rect(surface, at, GROUND);
 
     // The font is a fixed cell, so the only way one notice suits both a
     // 480-pixel round gauge and a 2400-pixel cluster is to scale it with the
@@ -76,6 +72,9 @@ pub fn overlay<S: Surface + ?Sized>(
             scale,
             Align::Center,
             VAlign::Top,
+            // Smoothed always: there is no scene here to ask, and this is
+            // the small font at several times its size.
+            true,
         );
     };
 
@@ -92,21 +91,25 @@ pub fn overlay<S: Surface + ?Sized>(
     let bar_h = small_h.max(6);
     let bar_x = x0 + (w as i32 - bar_w as i32) / 2;
     let bar_y = middle;
-    for row in 0..bar_h {
-        surface.fill_span(bar_x, bar_y + row, bar_w, TRACK);
-    }
+    fill_rect(surface, Rect::new(bar_x, bar_y, bar_w, bar_h as u32), TRACK);
     for row in [0, bar_h - 1] {
-        surface.fill_span(bar_x, bar_y + row, bar_w, EDGE);
+        fill_rect(surface, Rect::new(bar_x, bar_y + row, bar_w, 1), EDGE);
     }
     // Clamped rather than trusted: the percentage arrives off the bus.
-    let done = bar_w * u32::from(percent.min(100)) / 100;
-    for row in 1..bar_h - 1 {
-        surface.fill_span(bar_x, bar_y + row, done, FILL);
-    }
+    let percent = percent.min(100);
+    let done = bar_w * u32::from(percent) / 100;
+    fill_rect(
+        surface,
+        Rect::new(bar_x, bar_y + 1, done, (bar_h - 2) as u32),
+        FILL,
+    );
 
+    let mut figure = TextBuf::new();
+    // Four characters at most, which the buffer always holds.
+    let _ = write!(figure, "{percent}%");
     line(
         surface,
-        &format!("{}%", percent.min(100)),
+        figure.as_str(),
         INK,
         small,
         bar_y + bar_h + small_h,
@@ -125,12 +128,56 @@ pub fn overlay<S: Surface + ?Sized>(
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use crate::font::default_font;
     use crate::geom::Size;
     use crate::surface::PixelFormat;
     use crate::surface_mem::MemorySurface;
+
+    /// A backend that holds the renderer to its word: a span that leaves the
+    /// surface is a panic here, where `MemorySurface` would quietly crop it.
+    pub(in crate::render) struct Strict(pub MemorySurface);
+
+    impl Surface for Strict {
+        fn size(&self) -> Size {
+            self.0.size()
+        }
+        fn format(&self) -> PixelFormat {
+            self.0.format()
+        }
+        fn fill_span(&mut self, x: i32, y: i32, count: u32, color: Color) {
+            let Size { w, h } = self.0.size();
+            assert!(
+                x >= 0 && y >= 0 && y < h as i32 && i64::from(x) + i64::from(count) <= i64::from(w),
+                "span at ({x}, {y}) of {count} leaves a {w}x{h} surface"
+            );
+            self.0.fill_span(x, y, count, color);
+        }
+        fn blit_span(&mut self, x: i32, y: i32, src: &[Color]) {
+            self.0.blit_span(x, y, src);
+        }
+        fn present(&mut self, damage: Option<Rect>) {
+            self.0.present(damage);
+        }
+    }
+
+    /// A small surface and a rectangle that overhangs every edge of it.
+    pub(in crate::render) fn overhung() -> (Strict, Rect) {
+        let s = MemorySurface::new(Size { w: 320, h: 240 }, PixelFormat::Bgrx8888);
+        (Strict(s), Rect::new(-80, -60, 480, 480))
+    }
+
+    #[test]
+    fn a_notice_larger_than_the_surface_is_clipped_to_it() {
+        let (mut s, at) = overhung();
+        overlay(&mut s, at, &default_font(), true, 50);
+        assert_eq!(
+            count(&s.0, Color::BLACK),
+            0,
+            "the ground did not cover the surface"
+        );
+    }
 
     fn drawn(w: u32, h: u32, mine: bool, percent: u8) -> MemorySurface {
         let mut s = MemorySurface::new(Size { w, h }, PixelFormat::Bgrx8888);
@@ -140,7 +187,7 @@ mod tests {
     }
 
     /// Every pixel of a given colour, as packed by `Bgrx8888`.
-    fn count(s: &MemorySurface, c: Color) -> usize {
+    pub(in crate::render) fn count(s: &MemorySurface, c: Color) -> usize {
         s.pixels()
             .as_chunks::<4>()
             .0
@@ -171,7 +218,10 @@ mod tests {
         let half = count(&drawn(w, h, true, 50), FILL);
         let full = count(&drawn(w, h, true, 100), FILL);
         assert_eq!(empty, 0, "an unstarted transfer draws no fill");
-        assert!(half > 0 && full > half, "empty {empty}, half {half}, full {full}");
+        assert!(
+            half > 0 && full > half,
+            "empty {empty}, half {half}, full {full}"
+        );
     }
 
     #[test]

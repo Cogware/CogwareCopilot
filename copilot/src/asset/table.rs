@@ -12,7 +12,11 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
+use super::gif::{Animation, DEFAULT_DELAY_US, Frame};
 use crate::Color;
+
+/// What a placeholder is painted in: a colour no scene uses by accident.
+const MISSING: Color = Color::rgb(255, 0, 255);
 
 /// A decoded image, ready to blit.
 #[derive(Clone, Debug, PartialEq)]
@@ -26,11 +30,8 @@ pub struct Image {
 }
 
 impl Image {
-    /// Build an image, checking that the pixel count matches the dimensions.
-    ///
-    /// Returns `None` on a mismatch rather than trusting the caller: the
-    /// pixels usually come from a decoder fed an untrusted file, and every
-    /// blit below assumes this invariant holds.
+    /// Build an image, or `None` if the pixel count does not match the
+    /// dimensions. Every blit assumes that invariant holds.
     #[must_use]
     pub fn new(width: u32, height: u32, pixels: Vec<Color>) -> Option<Self> {
         let want = (width as usize).checked_mul(height as usize)?;
@@ -44,18 +45,14 @@ impl Image {
         })
     }
 
-    /// A placeholder for an image the host could not supply.
-    ///
-    /// A missing asset draws a visible magenta square rather than nothing at
-    /// all. Nothing is indistinguishable from a widget that is working
-    /// correctly and simply transparent, and a scene author debugging a wrong
-    /// path deserves to see which widget is broken.
+    /// A magenta placeholder for an image the host could not supply, so a wrong
+    /// path is visible rather than transparent.
     #[must_use]
     pub fn missing() -> Self {
         Self {
             width: 1,
             height: 1,
-            pixels: alloc::vec![Color::rgb(255, 0, 255)],
+            pixels: alloc::vec![MISSING],
         }
     }
 }
@@ -80,11 +77,8 @@ impl ImageTable {
         id
     }
 
-    /// Append a placeholder, so indices still line up with the scene's list.
-    ///
-    /// A host that fails to load the second of three images must still call
-    /// this, or the third image silently becomes the second and every widget
-    /// after it draws the wrong picture.
+    /// Append a placeholder, so indices still line up with the scene's list
+    /// when a load fails.
     pub fn push_missing(&mut self) -> u32 {
         self.push(Image::missing())
     }
@@ -111,7 +105,7 @@ impl ImageTable {
 /// Every decoded animation a scene can play, indexed as its widgets refer to it.
 #[derive(Clone, Debug, Default)]
 pub struct AnimTable {
-    anims: Vec<crate::asset::gif::Animation>,
+    anims: Vec<Animation>,
 }
 
 impl AnimTable {
@@ -122,30 +116,28 @@ impl AnimTable {
     }
 
     /// Append an animation, returning the index widgets should use.
-    pub fn push(&mut self, anim: crate::asset::gif::Animation) -> u32 {
+    pub fn push(&mut self, anim: Animation) -> u32 {
         let id = self.anims.len() as u32;
         self.anims.push(anim);
         id
     }
 
-    /// Append a one-frame placeholder, so indices stay aligned when a load fails.
-    ///
-    /// Same reasoning as [`ImageTable::push_missing`]: skipping a failure
-    /// shifts every later index and widgets play the wrong animation.
+    /// Append a one-frame placeholder, so indices stay aligned when a load
+    /// fails.
     pub fn push_missing(&mut self) -> u32 {
-        self.push(crate::asset::gif::Animation {
+        self.push(Animation {
             width: 1,
             height: 1,
-            frames: alloc::vec![crate::asset::gif::Frame {
-                pixels: alloc::vec![Color::rgb(255, 0, 255)],
-                delay_us: 100_000,
+            frames: alloc::vec![Frame {
+                pixels: alloc::vec![MISSING],
+                delay_us: DEFAULT_DELAY_US,
             }],
         })
     }
 
     /// Look up an animation.
     #[must_use]
-    pub fn get(&self, index: u32) -> Option<&crate::asset::gif::Animation> {
+    pub fn get(&self, index: u32) -> Option<&Animation> {
         self.anims.get(index as usize)
     }
 
@@ -171,23 +163,20 @@ pub struct Scene {
     pub anims: crate::anim::Animator,
     /// Animation paths the scene asked for, in the order widgets index them.
     pub anim_requests: Vec<String>,
-    /// Image paths the scene asked for, in the order widgets index them.
-    ///
-    /// These are opaque strings, not validated paths — the core crate has no
-    /// idea what a path looks like on the host, and deliberately does not.
+    /// Image paths the scene asked for, in the order widgets index them. Opaque
+    /// strings: the crate has no idea what a path looks like on the host.
     pub requests: Vec<String>,
-    /// Widgets bound to gauges, in document order. Already resolved against
-    /// the gauge table, so a display can subscribe from [`Scene::wanted`] and
-    /// feed readings in with [`Scene::apply_gauges`] without a lookup.
-    ///
-    /// [`Scene::wanted`]: crate::asset::Scene::wanted
-    /// [`Scene::apply_gauges`]: crate::asset::Scene::apply_gauges
+    /// Font atlas paths the scene asked for, in the order its labels number
+    /// them, after the host's own font and the compiled-in ones.
+    pub font_requests: Vec<String>,
+    /// Widgets bound to gauges, in document order, already resolved against the
+    /// gauge table.
     pub bindings: Vec<crate::scene::Binding>,
-    /// Widgets a finger can press, in document order. Resolved against the
-    /// tree at build time, so a host dispatches a gesture with
-    /// [`Scene::touch`] without a lookup of its own.
-    ///
-    /// [`Scene::touch`]: crate::asset::Scene::touch
+    /// What each of those widgets was authored showing, for when its reading
+    /// goes away.
+    pub(crate) rests: Vec<crate::scene::bind::Rest>,
+    /// Widgets a finger can press, in document order, already resolved against
+    /// the tree.
     pub hotspots: Vec<crate::scene::Hotspot>,
     /// The CAN node address of the display this scene is for, if it says.
     /// `0x00` and `0xFF` never appear here: the bus reserves them.

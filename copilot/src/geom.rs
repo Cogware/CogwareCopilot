@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! Geometry primitives for a `no_std` graphics crate.
+//! Integer points, sizes and rectangles. Coordinates may be negative; sizes
+//! never are.
 
 /// A point in 2D space with integer coordinates.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
@@ -56,11 +57,8 @@ impl Rect {
             && other.bottom() <= self.bottom()
     }
 
-    /// Pixel count, saturating rather than wrapping.
-    ///
-    /// A rect wider than `usize` cannot be drawn, but it can be constructed,
-    /// and a wrapped area would make an absurd rectangle look cheap to any
-    /// caller comparing sizes.
+    /// Pixel count, saturating rather than wrapping so that an absurd rectangle
+    /// never looks cheap.
     #[must_use]
     pub fn area(self) -> usize {
         (self.size.w as usize).saturating_mul(self.size.h as usize)
@@ -102,13 +100,14 @@ impl Rect {
         b.clamp(i32::MIN as i64, i32::MAX as i64) as i32
     }
 
-    /// Returns true if the rectangle has zero width or height.
+    /// Whether the rectangle has zero width or height.
     #[must_use]
     pub fn is_empty(self) -> bool {
         self.size.w == 0 || self.size.h == 0
     }
 
-    /// Returns true if the point lies strictly inside the rectangle.
+    /// Whether the point lies inside the rectangle; the right and bottom edges
+    /// are exclusive.
     #[must_use]
     pub fn contains(self, p: Point) -> bool {
         if self.is_empty() {
@@ -135,7 +134,7 @@ impl Rect {
         Some(Rect::new(left, top, w, h))
     }
 
-    /// Returns the smallest rectangle that contains both rectangles.
+    /// The smallest rectangle that contains both.
     #[must_use]
     pub fn union(self, other: Rect) -> Rect {
         // An empty rect contributes nothing to the bounding box
@@ -156,7 +155,7 @@ impl Rect {
         Rect::new(left, top, w, h)
     }
 
-    /// Returns true if the two rectangles have a non-empty intersection.
+    /// Whether the two rectangles overlap in at least one pixel.
     #[must_use]
     pub fn intersects(self, other: Rect) -> bool {
         self.intersection(other).is_some()
@@ -173,8 +172,8 @@ impl Rect {
         )
     }
 
-    /// Shrinks (or grows, if `d` is negative) all sides by `d`.
-    /// The result may be empty if the inset exceeds half the dimension.
+    /// Shrink every side by `d`, or grow it if `d` is negative. The result is
+    /// empty if the inset exceeds half a dimension.
     #[must_use]
     pub fn inset(self, d: i32) -> Rect {
         let left = self.left().saturating_add(d);
@@ -192,47 +191,52 @@ impl Rect {
     }
 }
 
-/// The bounding box of an annulus sector: the part of the ring between
-/// `inner` and `outer` radius that lies between two angles.
-///
-/// This is what makes a moving gauge cheap. A dial's arc and its needle both
-/// occupy a widget rectangle the size of the whole face, so marking that
-/// rectangle dirty when a reading changes repaints the entire dial -- 176,400
-/// pixels on a 480x480 gauge to move a needle two degrees. What actually
-/// changed is the wedge swept between the old reading and the new one, and
-/// this is its box.
-///
-/// Angles are brads, in the same frame the renderer uses: clockwise, with
-/// zero at three o'clock. `a` and `b` may arrive in either order.
-///
-/// The box is the extremes of four corner points -- each angle at each radius
-/// -- widened at whichever compass points the sweep passes through, because a
-/// sector spanning due east bulges out to `outer` there even though neither
-/// end does.
+/// The bounding box of an annulus sector: the part of the ring between `inner`
+/// and `outer` radius lying between two angles. Angles are brads clockwise from
+/// three o'clock and may arrive in either order.
 #[must_use]
 pub fn sector_bounds(cx: i32, cy: i32, inner: i32, outer: i32, a: i32, b: i32) -> Rect {
     use crate::trig::{ONE, TURN, cos, sin};
 
-    let (lo, hi) = if a <= b { (a, b) } else { (b, a) };
-    let (inner, outer) = (inner.min(outer).max(0), outer.max(inner).max(0));
+    // In i64 throughout and saturated at the end: a radius times a
+    // fixed-point cosine leaves an `i32` long before the radius does.
+    let (lo, hi) = if a <= b {
+        (i64::from(a), i64::from(b))
+    } else {
+        (i64::from(b), i64::from(a))
+    };
+    let (cx, cy) = (i64::from(cx), i64::from(cy));
+    let inner = i64::from(inner.min(outer).max(0));
+    let outer = i64::from(outer.max(0)).max(inner);
+    let (turn, one) = (i64::from(TURN), i64::from(ONE));
+    let saturate = |v: i64| v.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32;
+    let bounds = |x0: i64, y0: i64, x1: i64, y1: i64| {
+        let (left, top) = (saturate(x0), saturate(y0));
+        let extent =
+            |near: i32, far: i64| (far - i64::from(near) + 1).clamp(0, i64::from(u32::MAX)) as u32;
+        Rect::new(left, top, extent(left, x1), extent(top, y1))
+    };
 
     // A sweep of a full turn or more reaches everywhere; no point in walking
     // the arithmetic to rediscover the whole circle.
-    if hi - lo >= TURN {
-        return Rect::new(
-            cx - outer,
-            cy - outer,
-            (outer * 2 + 1) as u32,
-            (outer * 2 + 1) as u32,
-        );
+    if hi - lo >= turn {
+        return bounds(cx - outer, cy - outer, cx + outer, cy + outer);
     }
 
-    let at = |angle: i32, r: i32| (cx + (cos(angle) * r) / ONE, cy + (sin(angle) * r) / ONE);
-    let mut x0 = i32::MAX;
-    let mut y0 = i32::MAX;
-    let mut x1 = i32::MIN;
-    let mut y1 = i32::MIN;
-    let mut include = |p: (i32, i32)| {
+    // The table takes any angle, so folding into one turn only keeps the
+    // argument an `i32`.
+    let at = |angle: i64, r: i64| {
+        let brads = angle.rem_euclid(turn) as i32;
+        (
+            cx + i64::from(cos(brads)) * r / one,
+            cy + i64::from(sin(brads)) * r / one,
+        )
+    };
+    let mut x0 = i64::MAX;
+    let mut y0 = i64::MAX;
+    let mut x1 = i64::MIN;
+    let mut y1 = i64::MIN;
+    let mut include = |p: (i64, i64)| {
         x0 = x0.min(p.0);
         y0 = y0.min(p.1);
         x1 = x1.max(p.0);
@@ -247,20 +251,34 @@ pub fn sector_bounds(cx: i32, cy: i32, inner: i32, outer: i32, a: i32, b: i32) -
     // extreme in one axis. `lo` is folded into the turn containing it and the
     // candidates walked forward, so a sweep that straddles the wrap is found
     // the same way as one that does not.
-    let base = lo.div_euclid(TURN) * TURN;
+    let base = lo.div_euclid(turn) * turn;
     for k in 0..=4 {
-        let cardinal = base + k * (TURN / 4);
+        let cardinal = base + k * (turn / 4);
         if cardinal >= lo && cardinal <= hi {
             include(at(cardinal, outer));
         }
     }
 
-    Rect::new(x0, y0, (x1 - x0 + 1) as u32, (y1 - y0 + 1) as u32)
+    bounds(x0, y0, x1, y1)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_sector_at_the_edge_of_the_range_saturates_rather_than_overflowing() {
+        let whole = sector_bounds(i32::MAX, i32::MIN, 0, i32::MAX, i32::MIN, i32::MAX);
+        assert_eq!((whole.left(), whole.top()), (0, i32::MIN));
+        assert_eq!(whole.size.w, u32::MAX);
+        // A quarter turn from three o'clock to six, far past one turn round.
+        let turns = 1000 * crate::trig::TURN;
+        let near = sector_bounds(0, 0, 0, 100, 0, crate::trig::TURN / 4);
+        let far = sector_bounds(0, 0, 0, 100, turns, turns + crate::trig::TURN / 4);
+        assert_eq!(near, far);
+        assert_eq!(near, Rect::new(0, 0, 101, 101));
+        let _ = sector_bounds(0, 0, i32::MAX, i32::MAX, 0, 1);
+    }
 
     #[test]
     fn empty_rect_contains_nothing() {

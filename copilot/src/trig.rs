@@ -1,17 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Fixed-point trigonometry.
 //!
-//! `core` has no `sin`, `cos` or `sqrt`, and pulling in `libm` for three
-//! functions would put a dependency in a crate whose whole claim is that it has
-//! none. A quarter-turn table and the symmetries of the sine wave cover
-//! everything the widgets need.
-//!
-//! # Why brads rather than degrees or radians
-//!
-//! A turn is 4096 units, so wrapping an angle is a mask rather than a modulo
-//! and a quadrant is a shift. Degrees would need a division on every call, and
-//! radians would need floats. The resolution -- a little under a tenth of a
-//! degree -- is finer than a pixel at any radius a panel of this size has.
+//! `core` has no `sin`, `cos` or `sqrt`, so a quarter-turn table and the
+//! symmetries of the sine wave cover what the widgets need. Angles are brads,
+//! 4096 to a turn, so wrapping is a mask and a quadrant is a shift.
 
 /// Units in a full turn. A power of two, so wrapping is a mask.
 pub const TURN: i32 = 4096;
@@ -19,12 +11,8 @@ pub const TURN: i32 = 4096;
 /// The scale [`sin`] and [`cos`] results are multiplied by.
 pub const ONE: i32 = 4096;
 
-/// Sine of the first quarter turn, scaled by [`ONE`].
-///
-/// 1025 entries so that both endpoints are exact: `QUARTER[0]` is 0 and
-/// `QUARTER[1024]` is [`ONE`]. Interpolating a 1024-entry table would put the
-/// peak slightly under 1.0, and a needle that never quite reaches its stop is
-/// the kind of error nobody finds by reading the code.
+/// Sine of the first quarter turn, scaled by [`ONE`]. 1025 entries so that both
+/// endpoints are exact and a needle reaches its stop.
 const QUARTER: [i16; 1025] = [
     0, 6, 13, 19, 25, 31, 38, 44, 50, 57, 63, 69, 75, 82, 88, 94, 101, 107, 113, 119, 126, 132,
     138, 144, 151, 157, 163, 170, 176, 182, 188, 195, 201, 207, 214, 220, 226, 232, 239, 245, 251,
@@ -115,11 +103,6 @@ pub fn cos(angle: i32) -> i32 {
 }
 
 /// Integer square root of `n`, rounded down. Negative input gives zero.
-///
-/// A thin wrapper over `i32::isqrt`, which `core` has had since 1.84. An
-/// earlier version here was hand-rolled Newton's method and overflowed on
-/// `i32::MAX`, which is a good argument for not reimplementing what the
-/// standard library already got right.
 #[must_use]
 pub fn isqrt(n: i32) -> i32 {
     if n <= 0 { 0 } else { n.isqrt() }

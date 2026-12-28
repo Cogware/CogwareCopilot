@@ -1,20 +1,32 @@
+// SPDX-License-Identifier: GPL-3.0-only
 //! The cockpit's own rig must parse and describe that board's loom.
 //!
 //! It reads a file from a sibling checkout, so it skips when there is none:
 //! this crate has to build and test on its own, and a rig it does not own is
 //! not a reason to fail.
-use copilot::gpio::{Dir, Level, Pull, What};
 
-#[test]
-fn the_cockpit_rig_parses_and_maps_the_cluster_loom() {
+use copilot::gpio::{Dir, Level, Pins, Pull, What};
+use copilot::rig::Rig;
+
+/// The cockpit's rig, or `None` with a note when that checkout is absent.
+fn cockpit_rig() -> Option<Rig> {
     let path = std::env::var("COCKPIT_RIG").unwrap_or_else(|_| {
-        concat!(env!("CARGO_MANIFEST_DIR"), "/../../cogware-cockpit/rig/z31.rig").to_string()
+        concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../cogware-cockpit/rig/z31.rig"
+        )
+        .to_string()
     });
     let Ok(text) = std::fs::read_to_string(&path) else {
         eprintln!("no cockpit rig at {path}; skipping");
-        return;
+        return None;
     };
-    let rig = copilot::rig::parse(&text).expect("z31.rig parses");
+    Some(copilot::rig::parse(&text).expect("z31.rig parses"))
+}
+
+#[test]
+fn the_cockpit_rig_parses_and_maps_the_cluster_loom() {
+    let Some(rig) = cockpit_rig() else { return };
     let cluster = rig
         .displays
         .iter()
@@ -26,8 +38,6 @@ fn the_cockpit_rig_parses_and_maps_the_cluster_loom() {
     // The lamps this loom drives, and the feeds it reads.
     for (pin, name, dir) in [
         (1u8, "TURN_LEFT", Dir::Out),
-        // The editor changed this one from HIGH_BEAM; the loom is what the
-        // rig says, not what the first table drawn on paper said.
         (2, "LOW_BEAM", Dir::Out),
         (3, "BATTERY", Dir::Out),
         (4, "CHECK_ENGINE", Dir::Out),
@@ -40,7 +50,10 @@ fn the_cockpit_rig_parses_and_maps_the_cluster_loom() {
         (8, "TURN_RIGHT", Dir::In),
         (9, "TURN_LEFT", Dir::In),
     ] {
-        let p = cluster.pins.get(pin).unwrap_or_else(|| panic!("pin {pin} mapped"));
+        let p = cluster
+            .pins
+            .get(pin)
+            .unwrap_or_else(|| panic!("pin {pin} mapped"));
         assert_eq!(p.dir, dir, "pin {pin} direction");
         match &p.what {
             What::Lamp(ind) => assert_eq!(ind.name(), name, "pin {pin} lamp"),
@@ -67,16 +80,7 @@ fn the_cockpit_rig_parses_and_maps_the_cluster_loom() {
 /// A pin driving a lamp has to be subscribed to, or the bulb never lights.
 #[test]
 fn a_loom_that_drives_lamps_asks_for_the_indicator_banks() {
-    use copilot::gpio::Pins;
-
-    let path = std::env::var("COCKPIT_RIG").unwrap_or_else(|_| {
-        concat!(env!("CARGO_MANIFEST_DIR"), "/../../cogware-cockpit/rig/z31.rig").to_string()
-    });
-    let Ok(text) = std::fs::read_to_string(&path) else {
-        eprintln!("no cockpit rig at {path}; skipping");
-        return;
-    };
-    let rig = copilot::rig::parse(&text).expect("z31.rig parses");
+    let Some(rig) = cockpit_rig() else { return };
     let cluster = rig.displays.iter().find(|d| d.node == 0x01).unwrap();
 
     let wanted = cluster.pins.wanted();
@@ -93,20 +97,14 @@ fn a_loom_that_drives_lamps_asks_for_the_indicator_banks() {
 
 /// The bulb check belongs to the board, so the rig has to carry it.
 #[test]
-fn the_cluster_sweeps_its_own_bulbs_left_to_right_at_boot() {
-    let path = std::env::var("COCKPIT_RIG").unwrap_or_else(|_| {
-        concat!(env!("CARGO_MANIFEST_DIR"), "/../../cogware-cockpit/rig/z31.rig").to_string()
-    });
-    let Ok(text) = std::fs::read_to_string(&path) else {
-        eprintln!("no cockpit rig at {path}; skipping");
-        return;
-    };
-    let rig = copilot::rig::parse(&text).expect("z31.rig parses");
+fn the_cluster_sweeps_its_own_bulbs_in_order_at_boot() {
+    let Some(rig) = cockpit_rig() else { return };
     let pins = &rig.displays.iter().find(|d| d.node == 0x01).unwrap().pins;
 
-    // Physical order across the binnacle, which is what somebody watching
-    // sees: the two turn lamps are the ends, whatever pin numbers they have.
-    assert_eq!(pins.sweep_pins(), [1, 2, 3, 4, 5, 6, 10]);
+    // The order the bulbs sit in on the desk board, which is what somebody
+    // watching sees: the two turn lamps are the ends, whatever pin numbers
+    // the ones between them have.
+    assert_eq!(pins.sweep_pins(), [1, 2, 6, 4, 5, 3, 10]);
 
     // One lamp at a time, each for its step, and nothing lit once it is over.
     let step = pins.sweep_us() / pins.sweep_pins().len() as u64;
@@ -123,5 +121,5 @@ fn the_cluster_sweeps_its_own_bulbs_left_to_right_at_boot() {
     );
 
     // A display that asks for no sweep never starts one.
-    assert!(copilot::gpio::Pins::none().sweep(1_000, 0).is_none());
+    assert!(Pins::none().sweep(1_000, 0).is_none());
 }
