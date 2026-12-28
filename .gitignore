@@ -17,20 +17,6 @@ core
 # images a scene actually ships are `.qoi` and `.gif`, and those are tracked.
 *.ppm
 
-# The tooling this happens to be written with. None of it describes the
-# toolkit, all of it changes every session, and a repository is better for
-# not carrying somebody else's editor state.
-.claude/
-.claude-flow/
-CLAUDE.md
-.mcp.json
-/memory/
-/coordination/
-.swarm/
-.hive-mind/
-.roo/
-.roomodes
-
 # The knowledge graph built over this tree. Regenerable with `graphify
 # extract`, and it embeds absolute host paths.
 graphify-out/
@@ -38,3 +24,7 @@ graphify-out/
 # The house rules the code is written to: kept out of the published tree on
 # purpose, so anyone reading the repository is reading the toolkit.
 instructions.md
+
+# What the card maker embeds: kernels built from the firmware and the
+# Raspberry Pi boot files. Filled by copilot-edit/scripts/bundle-kernels.sh.
+/copilot-edit/bundle/
