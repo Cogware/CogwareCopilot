@@ -9,7 +9,7 @@ use copilot::font::Font;
 use copilot::menu::Button;
 use copilot::render::{Resources, compose_all};
 use copilot::widget::{Align, Kind, Node, ROOT, Tree, VAlign};
-use copilot::{Color, MemorySurface, PixelFormat, Rect, Size};
+use copilot::{Color, MemorySurface, PixelFormat, Point, Rect, Size};
 use minifb::{Key, MouseButton, MouseMode, Window, WindowOptions};
 
 /// Side of the pad window, in pixels.
@@ -81,9 +81,11 @@ impl Pad {
     /// The button a click at (`x`, `y`) lands on.
     fn at(x: f32, y: f32) -> Option<Button> {
         KEYS.iter().find_map(|(b, col, row, _)| {
-            let r = Self::cell(*col, *row);
-            let (x, y) = (x as i32, y as i32);
-            (x >= r.left() && x < r.right() && y >= r.top() && y < r.bottom()).then_some(*b)
+            let at = Point {
+                x: x as i32,
+                y: y as i32,
+            };
+            Self::cell(*col, *row).contains(at).then_some(*b)
         })
     }
 
@@ -141,6 +143,7 @@ impl Pad {
                         scale: 3,
                         align: Align::Center,
                         valign: VAlign::Middle,
+                        font: 0,
                     },
                 ),
             )
@@ -157,13 +160,11 @@ impl Pad {
                 anims: &anims,
                 font,
                 menus: &[],
+                fonts: &[],
             },
         );
 
-        let (pixels, _) = self.surface.pixels().as_chunks::<4>();
-        for (word, px) in self.buffer.iter_mut().zip(pixels) {
-            *word = u32::from(px[2]) << 16 | u32::from(px[1]) << 8 | u32::from(px[0]);
-        }
+        crate::pack_into(&self.surface, &mut self.buffer);
         self.window
             .update_with_buffer(&self.buffer, SIDE as usize, SIDE as usize)
             .map_err(|e| format!("cannot present the buttons: {e}"))
@@ -177,6 +178,7 @@ fn node(rect: Rect, kind: Kind) -> Node {
         kind,
         visible: true,
         antialias: None,
+        lean: 0,
         name: None,
         children: Vec::new(),
         parent: None,

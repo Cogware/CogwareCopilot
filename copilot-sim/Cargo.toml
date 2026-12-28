@@ -1,6 +1,6 @@
-# The simulator. Rule 1 holds `copilot` to `core`, `alloc` and the gauge spec;
-# this crate is held to the weaker rule, because it has to talk to an operating
-# system and reimplementing a window manager is not the point of the project.
+# The simulator. `copilot` is held to `core`, `alloc` and the gauge spec; this
+# crate is held to a weaker rule, because it has to talk to an operating system
+# and reimplementing a window manager is not the point of the project.
 #
 # `minifb` is the whole of that concession: it does exactly one thing -- put a
 # pixel buffer in a window on Windows and Linux and report keys -- and it is
