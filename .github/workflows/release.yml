@@ -1,0 +1,125 @@
+# Builds the editor, the simulator and the font converter for x86-64 Linux and
+# Windows. A version tag drafts a release with both archives; running it by
+# hand from the Actions page builds and tests them without one.
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  # Checked out beside this repository, where Cargo.toml looks for it. Pinned
+  # so an old tag builds what it built the first time.
+  COGWARE_CAN_REV: b5fe9f89d820c59a6ac6ec675186e5639cc2c02a
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            platform: linux-x86_64
+          - os: windows-latest
+            platform: windows-x86_64
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+        working-directory: CogwareCopilot
+    steps:
+      # The tests compare scene files byte for byte.
+      - name: Keep line endings as committed
+        run: git config --global core.autocrlf false
+        working-directory: .
+
+      - uses: actions/checkout@v7
+        with:
+          path: CogwareCopilot
+      - uses: actions/checkout@v7
+        with:
+          repository: Cogware/CogwareCan
+          ref: ${{ env.COGWARE_CAN_REV }}
+          path: CogwareCan
+
+      - name: Check the tag against the version in Cargo.toml
+        if: github.ref_type == 'tag'
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)
+          if [[ "$GITHUB_REF_NAME" != "v$version" ]]; then
+            echo "::error::tag $GITHUB_REF_NAME, but Cargo.toml says $version"
+            exit 1
+          fi
+
+      # Bluetooth goes through D-Bus on Linux.
+      - name: Install the D-Bus headers
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libdbus-1-dev pkg-config
+
+      - name: Test
+        run: cargo test --workspace --locked
+
+      # Full debug information is a hundred megabytes nobody downloading this
+      # wants.
+      - name: Build
+        env:
+          CARGO_PROFILE_RELEASE_DEBUG: "false"
+          CARGO_PROFILE_RELEASE_STRIP: symbols
+        run: cargo build --release --workspace --locked
+
+      - name: Package
+        env:
+          PLATFORM: ${{ matrix.platform }}
+        run: |
+          name="copilot-${GITHUB_REF_NAME//\//-}-$PLATFORM"
+          exe=""
+          [[ "$RUNNER_OS" == Windows ]] && exe=.exe
+          mkdir -p "dist/$name"
+          for program in copilot-edit copilot-sim fontconv; do
+            cp "target/release/$program$exe" "dist/$name/"
+          done
+          cp -r README.md LICENSE LICENSING.md docs examples "dist/$name/"
+          cp copilot/src/font/LICENSE-HACK.md "dist/$name/"
+          cd dist
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            7z a "$name.zip" "$name" > /dev/null
+          else
+            tar -czf "$name.tar.gz" "$name"
+          fi
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.platform }}
+          path: |
+            CogwareCopilot/dist/*.zip
+            CogwareCopilot/dist/*.tar.gz
+          if-no-files-found: error
+
+  release:
+    if: github.ref_type == 'tag'
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          path: dist
+          merge-multiple: true
+      # A draft: nothing is public until somebody has tried the archives.
+      - name: Draft the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          cd dist
+          sha256sum copilot-* > SHA256SUMS
+          gh release create "$GITHUB_REF_NAME" --draft --verify-tag --generate-notes \
+            --title "$GITHUB_REF_NAME" copilot-* SHA256SUMS
