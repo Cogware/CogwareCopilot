@@ -430,10 +430,11 @@ target for.
 
 `.github/workflows/release.yml` builds and tests both platforms on GitHub. Set
 the version in `Cargo.toml`, tag that commit `v` and the same version, and push
-the tag: it drafts a release with an archive for each platform and their
-checksums, to be tried and then published by hand. Running the workflow from
-the Actions page does everything but the release. When a change here needs a
-newer `CogwareCan`, move `COGWARE_CAN_REV` in the workflow with it.
+the tag: once both platforms pass, it publishes a release with an archive for
+each and their checksums. Running the workflow from the Actions page does
+everything but the release, so try the archives from there before tagging. When
+a change here needs a newer `CogwareCan`, move `COGWARE_CAN_REV` in the workflow
+with it.
 
 An editor built there has no `copilot-edit/bundle/`, so it carries no
 Raspberry Pi kernels and its card maker offers only board packages. Writing a
