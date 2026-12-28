@@ -1,0 +1,40 @@
+// A seven-segment readout cut several ways: its unlit segments on and off,
+// a block behind each digit, the gap where two segments meet, a slant, and
+// rounded blocks with digits of a width of their own.
+{
+  "width": 1000, "height": 620, "antialias": true,
+  "root": {
+    "type": "panel", "rect": [0, 0, 1000, 620], "background": "#060807ff",
+    "children": [
+      // A four-cell field showing 42: the spare cells keep their faint
+      // eights, and the same readout with them switched off.
+      { "type": "sevenseg", "rect": [30, 30, 440, 110], "text": "42", "digits": 4, "thickness": 12,
+        "color": "#d8ffe6ff", "ghost": "#0d2a1aff" },
+      { "type": "sevenseg", "rect": [530, 30, 440, 110], "text": "42", "digits": 4, "thickness": 12,
+        "color": "#d8ffe6ff", "ghost": "#0d2a1aff", "ghosts": false },
+      // A block behind each digit, the digits set in from its edges.
+      { "type": "sevenseg", "name": "blocks", "rect": [30, 180, 440, 110], "text": "42", "digits": 4, "thickness": 10,
+        "color": "#ffb44aff", "ghost": "#3a2408ff", "backing": "#1c1206ff", "backing_gap": 6, "pad": 12,
+        "bind": { "gauge": "VSS", "unit": "mph" } },
+      // The same blocks with nothing unlit drawn on them.
+      { "type": "sevenseg", "rect": [530, 180, 440, 110], "text": "42", "digits": 4, "thickness": 10,
+        "color": "#ffb44aff", "ghost": "#3a2408ff", "ghosts": false, "backing": "#1c1206ff", "backing_gap": 6, "pad": 12 },
+      // Thin segments drawn well apart, and thick ones slanted in upright blocks.
+      { "type": "sevenseg", "name": "gapped", "rect": [30, 330, 440, 110], "text": "12.8", "digits": 4, "thickness": 6,
+        "color": "#7fd4ffff", "ghost": "#0c2230ff", "segment_gap": 6,
+        "bind": { "gauge": "AFR_PRI", "decimals": 1 } },
+      { "type": "sevenseg", "name": "slanted", "rect": [530, 330, 440, 110], "text": "12.8", "digits": 4, "thickness": 12,
+        "color": "#ff5a4aff", "ghost": "#33100cff", "backing": "#160706ff", "backing_gap": 6, "pad": 10,
+        "segment_gap": 2, "slant": 10, "bind": { "gauge": "AFR_PRI", "decimals": 1 } },
+      // Rounded blocks, each digit in the middle of its own. On the left the
+      // slant's room comes out of the digit; on the right the digit is given
+      // its width and keeps it.
+      { "type": "sevenseg", "name": "rounded", "rect": [30, 480, 440, 110], "text": " 55", "digits": 4, "thickness": 12,
+        "color": "#ffb41eff", "ghosts": false, "backing": "#3a2507ff", "backing_gap": 8, "backing_radius": 16,
+        "pad": 10, "segment_gap": 2, "slant": 8, "bind": { "gauge": "VSS", "unit": "mph" } },
+      { "type": "sevenseg", "name": "wide", "rect": [530, 480, 440, 110], "text": " 55", "digits": 4, "thickness": 12,
+        "color": "#ffb41eff", "ghosts": false, "backing": "#3a2507ff", "backing_gap": 8, "backing_radius": 16,
+        "pad": 10, "segment_gap": 2, "slant": 8, "digit_width": 66, "bind": { "gauge": "VSS", "unit": "mph" } }
+    ]
+  }
+}

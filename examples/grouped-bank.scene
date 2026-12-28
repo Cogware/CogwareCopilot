@@ -1,0 +1,22 @@
+// A tachometer whose bars stand five to a printed window, one window a
+// thousand, with the numerals falling between the windows.
+{
+  "width": 900, "height": 420, "antialias": true,
+  "root": {
+    "type": "panel", "rect": [0, 0, 900, 420], "background": "#0a0d0bff",
+    "children": [
+      { "type": "segbar", "name": "revs", "rect": [60, 80, 780, 230],
+        "segments": 30, "gap": 5, "group": 5, "group_gap": 24, "value": 0.6,
+        "fill": "#c5f014ff", "track": "#1c2408ff", "track_shape": "envelope",
+        "zones": [ { "at": 0.7, "color": "#ff4030ff", "track": "#2c0c0aff" } ],
+        "edge_far": [[0, 0.6], [0.66, 0.06], [1, 0]], "haze": 5, "haze_strength": 0.5,
+        "bind": { "gauge": "RPM", "min": 2000, "max": 8000 } },
+      { "type": "ruler", "name": "numerals", "rect": [20, 60, 860, 330], "follows": "revs",
+        "offset": 10, "ticks": 0, "length": 12, "width": 4, "major_color": "#1ecb74ff",
+        "font": "hack-bold-24", "label_color": "#e8e6dcff", "label_gap": 6,
+        "marks": [ { "at": 2000, "text": "2" }, { "at": 3000, "text": "3" }, { "at": 4000, "text": "4" },
+                   { "at": 5000, "text": "5" }, { "at": 6000, "text": "6" },
+                   { "at": 7000, "text": "7", "color": "#ff4030ff" }, { "at": 8000, "text": "8", "color": "#ff4030ff" } ] }
+    ]
+  }
+}

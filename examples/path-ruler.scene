@@ -1,0 +1,44 @@
+// A ruler that follows a bar laid along a path: its marks stand square to
+// the path, on the edge of the band, and are placed by the bar's own scale.
+{
+  "width": 1200, "height": 560, "antialias": true,
+  "root": {
+    "type": "panel", "rect": [0, 0, 1200, 560], "background": "#0a0d0bff",
+    "children": [
+      // A tachometer that climbs a diagonal and runs level through its red,
+      // numbered above and ticked below.
+      { "type": "sweep", "name": "revs", "rect": [80, 110, 620, 340],
+        "points": [[0, 1], [0.62, 0], [1, 0]], "segments": 40, "gap": 3, "thickness": 30,
+        "value": 0.55, "fill": "#ffc83cff", "track": "#2a2018ff",
+        "zones": [{ "at": 0.8125, "color": "#ff3b30ff" }],
+        "bind": { "gauge": "RPM", "max": 8000 } },
+      { "type": "ruler", "name": "revs numbers", "rect": [20, 30, 740, 500],
+        "follows": "revs", "flip": true, "offset": 6,
+        "ticks": 0, "length": 10, "width": 3, "major_color": "#ffc83cff",
+        "font": "hack-bold-24", "label_color": "#ffc83cff", "label_gap": 8,
+        "marks": [
+          { "at": 0, "text": "0" }, { "at": 1000, "text": "1" }, { "at": 2000, "text": "2" },
+          { "at": 3000, "text": "3" }, { "at": 4000, "text": "4" }, { "at": 5000, "text": "5" },
+          { "at": 6000, "text": "6" },
+          { "at": 7000, "text": "7", "color": "#ff3b30ff" },
+          { "at": 8000, "text": "8", "color": "#ff3b30ff" } ] },
+      { "type": "ruler", "name": "revs ticks", "rect": [20, 30, 740, 500],
+        "follows": "revs", "offset": 5, "spine": true,
+        "ticks": 17, "major_every": 2, "length": 8, "width": 2,
+        "color": "#6a5a3aff", "major_color": "#b89a50ff" },
+
+      // A pressure gauge round a corner, its cells cut upright, with a scale
+      // of its own printed inside the bend.
+      { "type": "sweep", "name": "pressure", "rect": [820, 110, 300, 340],
+        "points": [[0, 1], [0, 0.35], [0.3, 0], [1, 0]], "segments": 28, "gap": 2, "thickness": 22,
+        "value": 0.7, "fill": "#35f08aff", "track": "#12261aff",
+        "bind": { "gauge": "MAP", "min": 0, "max": 200 } },
+      { "type": "ruler", "name": "pressure numbers", "rect": [790, 80, 380, 420],
+        "follows": "pressure", "offset": 6,
+        "ticks": 0, "length": 10, "width": 3, "major_color": "#35f08aff",
+        "font": "hack-16", "label_color": "#35f08aff", "label_gap": 6,
+        "marks": [ { "at": 0, "text": "0" }, { "at": 50, "text": "50" }, { "at": 100, "text": "100" },
+                   { "at": 150, "text": "150" }, { "at": 200, "text": "200" } ] }
+    ]
+  }
+}

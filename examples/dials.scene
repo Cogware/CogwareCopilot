@@ -1,0 +1,91 @@
+{
+  // Four ways to draw a pointer, on dials that number themselves.
+  "width": 1280, "height": 400,
+  "antialias": true,
+  "images": ["needle.qoi"],
+  "root": {
+    "type": "panel", "rect": [0, 0, 1280, 400], "background": "#0b0d11",
+    "children": [
+
+      // A classic dial: a tapering blade with a counterweight behind the
+      // pivot, a dark hub and a bright cap on it.
+      { "type": "panel", "rect": [20, 20, 300, 360], "children": [
+        { "type": "arc", "rect": [0, 0, 300, 300], "start": 225, "end": 495,
+          "value": 1.0, "thickness": 4, "fill": "#30363d", "track": "#00000000" },
+        { "type": "scale", "rect": [10, 10, 280, 280], "start": 225, "end": 495,
+          "ticks": 41, "major_every": 5, "length": 12, "width": 2,
+          "color": "#6e7681", "major_color": "#f0f6fc",
+          "label_scale": 2, "label_from": 0, "label_to": 8, "label_inset": 8 },
+        { "type": "needle", "rect": [10, 10, 280, 280], "start": 225, "end": 495,
+          "name": "revs", "value": 0.42,
+          "shape": "taper", "width": 12, "tip": 2, "tail": 34, "length": 124,
+          "color": "#f85149", "hub": 18, "hub_color": "#21262d",
+          "cap": 6, "cap_color": "#c9d1d9",
+          "bind": { "gauge": "RPM", "max": 8000 },
+          "animate": { "property": "value", "from": 0.08, "to": 0.92,
+                       "duration_ms": 3200, "easing": "in_out_cubic",
+                       "repeat": "ping_pong" } },
+        { "type": "label", "rect": [0, 320, 300, 24], "text": "TAPER  TAIL  CAP",
+          "scale": 2, "align": "center", "color": "#8b949e" },
+      ] },
+
+      // A needle that floats round the rim, leaving the middle for a readout.
+      { "type": "panel", "rect": [340, 20, 300, 360], "children": [
+        { "type": "scale", "rect": [10, 10, 280, 280], "start": 210, "end": 510,
+          "ticks": 31, "major_every": 5, "length": 10, "width": 2,
+          "color": "#6e7681", "major_color": "#f0f6fc",
+          "label_scale": 2, "label_from": 0, "label_to": 240, "label_inset": 6 },
+        { "type": "needle", "rect": [10, 10, 280, 280], "start": 210, "end": 510,
+          "value": 0.55, "width": 6, "inset": 78, "length": 136, "hub": 0,
+          "color": "#58a6ff",
+          "animate": { "property": "value", "from": 0.15, "to": 0.85,
+                       "duration_ms": 4100, "easing": "in_out_quad",
+                       "repeat": "ping_pong" } },
+        { "type": "sevenseg", "rect": [95, 122, 110, 56], "text": "132",
+          "thickness": 6, "digits": 3, "color": "#f0f6fc", "ghost": "#161b22" },
+        { "type": "label", "rect": [0, 320, 300, 24], "text": "FLOATING",
+          "scale": 2, "align": "center", "color": "#8b949e" },
+      ] },
+
+      // An outline drawn point by point, in fractions of the needle's length:
+      // an arrowhead on a thin shaft, with a forked tail.
+      { "type": "panel", "rect": [660, 20, 300, 360], "children": [
+        { "type": "scale", "rect": [10, 10, 280, 280], "start": 270, "end": 450,
+          "ticks": 21, "major_every": 5, "length": 12, "width": 2,
+          "color": "#6e7681", "major_color": "#f0f6fc",
+          "label_scale": 2, "label_from": -1, "label_to": 1, "label_decimals": 1,
+          "label_inset": 8 },
+        { "type": "needle", "rect": [10, 10, 280, 280], "start": 270, "end": 450,
+          "value": 0.5, "length": 120, "color": "#d29922",
+          "points": [ [1.0, 0.0], [0.78, 0.07], [0.78, 0.015], [-0.12, 0.015],
+                      [-0.3, 0.07], [-0.24, 0.0], [-0.3, -0.07], [-0.12, -0.015],
+                      [0.78, -0.015], [0.78, -0.07] ],
+          "hub": 9, "hub_color": "#d29922", "cap": 3, "cap_color": "#0b0d11",
+          "animate": { "property": "value", "from": 0.2, "to": 0.8,
+                       "duration_ms": 2600, "easing": "in_out_cubic",
+                       "repeat": "ping_pong" } },
+        { "type": "label", "rect": [0, 320, 300, 24], "text": "OUTLINE",
+          "scale": 2, "align": "center", "color": "#8b949e" },
+      ] },
+
+      // A picture as the pointer, drawn with its counterweight already on
+      // it: `pivot` says where in the picture it turns, here the middle of
+      // its width and 78% of the way down, and the rest is its tail.
+      { "type": "panel", "rect": [980, 20, 300, 360], "children": [
+        { "type": "scale", "rect": [10, 10, 280, 280], "start": 225, "end": 495,
+          "ticks": 13, "major_every": 2, "length": 14, "width": 3,
+          "color": "#6e7681", "major_color": "#f0f6fc",
+          "label_scale": 3, "label_from": 0, "label_to": 6, "label_inset": 8 },
+        { "type": "needle", "rect": [10, 10, 280, 280], "start": 225, "end": 495,
+          "value": 0.7, "image": 0, "width": 24, "length": 132,
+          "pivot": [0.5, 0.78],
+          "hub": 11, "hub_color": "#30363d", "cap": 4, "cap_color": "#8b949e",
+          "animate": { "property": "value", "from": 0.1, "to": 0.9,
+                       "duration_ms": 3600, "easing": "in_out_quad",
+                       "repeat": "ping_pong" } },
+        { "type": "label", "rect": [0, 320, 300, 24], "text": "PICTURE",
+          "scale": 2, "align": "center", "color": "#8b949e" },
+      ] },
+    ],
+  },
+}

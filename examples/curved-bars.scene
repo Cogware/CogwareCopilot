@@ -1,0 +1,54 @@
+// Bars whose long sides follow curves, each with a ruler that takes its
+// places and its numbers from the bar it names.
+{
+  "width": 1200, "height": 600, "antialias": true,
+  "root": {
+    "type": "panel", "rect": [0, 0, 1200, 600], "background": "#0a0d0bff",
+    "children": [
+      // A swoosh: level bars, both ends cut to a curve.
+      { "type": "segbar", "name": "speed", "rect": [150, 40, 330, 520],
+        "vertical": true, "segments": 33, "gap": 3, "value": 0.64,
+        "fill": "#35f08aff", "track": "#16301aff",
+        "edge_near": [[0.72, 0], [0.45, 0.33], [0.2, 0.66], [0.02, 1]],
+        "edge_far":  [[1, 0], [0.74, 0.33], [0.52, 0.66], [0.38, 1]],
+        "bind": { "gauge": "GPS_SPEED", "unit": "mph", "min": 2.5, "max": 85 } },
+      { "type": "ruler", "name": "mph marks", "rect": [20, 30, 470, 540],
+        "follows": "speed", "flip": true, "offset": 8,
+        "ticks": 0, "length": 14, "width": 5, "color": "#35f08aff", "major_color": "#35f08aff",
+        "font": "hack-bold-24", "label_color": "#35f08aff", "label_gap": 8,
+        "marks": [
+          { "at": 5, "text": "5" },  { "at": 10, "length": 12 },
+          { "at": 15, "text": "15" }, { "at": 20, "length": 12 },
+          { "at": 25, "text": "25" }, { "at": 30, "length": 12 },
+          { "at": 35, "text": "35" }, { "at": 40, "length": 12 },
+          { "at": 45, "text": "45" }, { "at": 50, "length": 12 },
+          { "at": 55, "text": "55" }, { "at": 60, "length": 12 },
+          { "at": 65, "text": "65" }, { "at": 70, "length": 12 },
+          { "at": 75, "text": "75" }, { "at": 80, "length": 12 },
+          { "at": 85, "text": "85", "color": "#ff5040ff" } ] },
+      // The same bar in a second unit: a scale of its own on the other side.
+      { "type": "ruler", "name": "km/h marks", "rect": [150, 30, 460, 540],
+        "follows": "speed", "offset": 7,
+        "label_from": 4.02, "label_to": 136.8,
+        "ticks": 0, "length": 12, "width": 4, "major_color": "#1f6f40ff",
+        "font": "hack-16", "label_color": "#1f6f40ff",
+        "marks": [ { "at": 20, "text": "20" }, { "at": 40, "text": "40" }, { "at": 60, "text": "60" },
+                   { "at": 80, "text": "80" }, { "at": 100, "text": "100" }, { "at": 120, "text": "120" } ] },
+
+      // An arch: upright bars, tops and bottoms on two different curves.
+      { "type": "segbar", "name": "revs", "rect": [620, 120, 520, 400],
+        "segments": 25, "gap": 3, "value": 0.44,
+        "fill": "#35f08aff", "track": "#3a2507ff",
+        "zones": [ { "at": 0, "color": "#35f08aff" }, { "at": 0.76, "color": "#ffd23cff" }, { "at": 0.88, "color": "#ff4030ff" } ],
+        "edge_far":  [[0, 0.98], [0.1, 0.72], [0.25, 0.42], [0.4, 0.2], [0.55, 0.07], [0.7, 0.02], [0.85, 0.06], [1, 0.18]],
+        "edge_near": [[0, 1], [0.22, 1], [0.3, 0.86], [0.45, 0.58], [0.6, 0.42], [0.72, 0.38], [0.85, 0.42], [1, 0.52]],
+        "bind": { "gauge": "RPM", "min": 0, "max": 6250 } },
+      { "type": "ruler", "name": "rev marks", "rect": [600, 20, 560, 510],
+        "follows": "revs", "flip": true, "offset": 6,
+        "ticks": 13, "major_every": 2, "length": 10, "width": 17,
+        "color": "#35f08aff", "major_color": "#35f08aff",
+        "label_scale": 1, "font": "hack-bold-24", "label_color": "#e8e6dcff",
+        "label_from": 0, "label_to": 60 }
+    ]
+  }
+}

@@ -1,0 +1,34 @@
+// Dashed and curved lines, plates with an edge of another colour, and a
+// ruled grid with every fifth line heavier.
+{
+  "width": 900, "height": 420, "antialias": true,
+  "root": {
+    "type": "panel", "rect": [0, 0, 900, 420], "background": "#0a0d0bff",
+    "children": [
+      // One widget: the plate, its edge, and the ruling cut to it.
+      { "type": "polygon", "name": "plate", "rect": [30, 30, 400, 250], "color": "#06120cff", "radius": 14,
+        "stroke": "#27c581ff", "width": 4, "clip": true,
+        "points": [[0.12, 0], [0.88, 0], [1, 0.3], [1, 1], [0, 1], [0, 0.3]], "children": [
+          { "type": "grid", "rect": [0, 0, 400, 250], "pitch_x": 10, "pitch_y": 10, "color": "#123c25ff",
+            "major_every": 5, "major_width": 2, "major_color": "#2a7a4cff" } ] },
+      // The same six points, turned at and curved through.
+      { "type": "line", "name": "turned", "rect": [470, 40, 400, 110], "width": 3, "color": "#5a6a60ff",
+        "points": [[0, 1], [0.2, 0.3], [0.4, 0.7], [0.6, 0], [0.8, 0.5], [1, 0.2]] },
+      { "type": "line", "name": "curved", "rect": [470, 40, 400, 110], "width": 5, "color": "#ccf80aff", "smooth": true,
+        "points": [[0, 1], [0.2, 0.3], [0.4, 0.7], [0.6, 0], [0.8, 0.5], [1, 0.2]] },
+      // A filled shape curved through its points, edge and all.
+      { "type": "polygon", "name": "blob", "rect": [500, 180, 150, 120], "color": "#1c3a5aff", "smooth": true,
+        "stroke": "#5aa0ffff", "width": 5,
+        "points": [[0.5, 0.03], [0.93, 0.3], [0.8, 0.88], [0.3, 0.86], [0.05, 0.45]] },
+      // Dashes keep their length round a corner and along a curve.
+      { "type": "line", "name": "dashed path", "rect": [690, 190, 170, 100], "width": 6, "color": "#ff8a3cff",
+        "dash": 16, "dash_gap": 7, "points": [[0, 1], [0, 0], [1, 0], [1, 1]] },
+      { "type": "line", "name": "dashed curve", "rect": [690, 220, 170, 70], "width": 4, "color": "#ff8a3cff", "smooth": true,
+        "dash": 9, "points": [[0.1, 1], [0.5, 0], [0.9, 1]] },
+      { "type": "line", "name": "base line", "rect": [30, 330, 840, 10], "width": 8, "color": "#1ecb74ff",
+        "dash": 24, "dash_gap": 6, "points": [[0, 0.5], [1, 0.5]] },
+      { "type": "line", "name": "ramp", "rect": [30, 370, 840, 10], "width": 5, "color": "#1ecb74ff", "color_to": "#ff4030ff",
+        "dash": 12, "dash_gap": 5, "points": [[0, 0.5], [1, 0.5]] }
+    ]
+  }
+}

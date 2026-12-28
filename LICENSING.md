@@ -14,6 +14,13 @@ The font converter is a host-side build tool that produces your data, not part
 of the firmware it feeds, so it is permissive and stays that way. Its texts are
 in `tools/fontconv/`; the GPL text for everything else is in `LICENSE`.
 
+## The compiled-in fonts
+
+`copilot` carries bitmap renderings of Hack, which is MIT licensed over the
+Bitstream Vera licence. Both are permissive and compatible with either of the
+licenses below; their notices are in `copilot/src/font/LICENSE-HACK.md` and
+must stay with anything distributed that contains the fonts.
+
 ## The open source license
 
 Use, modify and study the code freely. The GPL's obligations attach only when

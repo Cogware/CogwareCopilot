@@ -1,0 +1,48 @@
+// Print that lights: a label, a line, a polygon and a panel, each with a
+// second colour for when it is not lit. The left of each pair is lit and
+// the right is out; the bottom row is switched by what it is bound to.
+{
+  "width": 1000, "height": 470, "antialias": true,
+  "root": {
+    "type": "panel", "rect": [0, 0, 1000, 470], "background": "#070a09ff",
+    "children": [
+      // Words printed on the glass, in a face of their own.
+      { "type": "label", "rect": [40, 30, 420, 60], "text": "CRUISE", "font": "hack-bold-48",
+        "color": "#35f08aff", "off": "#0b2a18ff", "haze": 10, "haze_strength": 0.8 },
+      { "type": "label", "rect": [540, 30, 420, 60], "text": "CRUISE", "font": "hack-bold-48",
+        "color": "#35f08aff", "off": "#0b2a18ff", "haze": 10, "haze_strength": 0.8, "lit": false },
+      // A rule that ramps from one colour to another while lit.
+      { "type": "line", "rect": [40, 120, 420, 40], "width": 6, "color": "#e6fff0ff", "color_to": "#35f08aff",
+        "off": "#12301aff", "points": [[0, 1], [0.3, 0.2], [0.6, 0.6], [1, 0]] },
+      { "type": "line", "rect": [540, 120, 420, 40], "width": 6, "color": "#e6fff0ff", "color_to": "#35f08aff",
+        "off": "#12301aff", "lit": false, "points": [[0, 1], [0.3, 0.2], [0.6, 0.6], [1, 0]] },
+      // An arrow, and a plate with a word standing on it.
+      { "type": "polygon", "rect": [40, 200, 110, 80], "color": "#ffc83cff", "off": "#30240aff", "radius": 4,
+        "points": [[0, 0.5], [0.45, 0], [0.45, 0.28], [1, 0.28], [1, 0.72], [0.45, 0.72], [0.45, 1]] },
+      { "type": "roundrect", "rect": [200, 200, 260, 80], "radius": 10, "background": "#ff3b30ff", "off": "#3a0c0aff",
+        "children": [ { "type": "label", "rect": [0, 0, 260, 80], "text": "BRAKE", "font": "hack-bold-32",
+                        "color": "#140403ff", "align": "center", "valign": "middle" } ] },
+      { "type": "polygon", "rect": [540, 200, 110, 80], "color": "#ffc83cff", "off": "#30240aff", "radius": 4, "lit": false,
+        "points": [[0, 0.5], [0.45, 0], [0.45, 0.28], [1, 0.28], [1, 0.72], [0.45, 0.72], [0.45, 1]] },
+      { "type": "roundrect", "rect": [700, 200, 260, 80], "radius": 10, "background": "#ff3b30ff", "off": "#3a0c0aff", "lit": false,
+        "children": [ { "type": "label", "rect": [0, 0, 260, 80], "text": "BRAKE", "font": "hack-bold-32",
+                        "color": "#140403ff", "align": "center", "valign": "middle" } ] },
+
+      // Switched by the bus: two tell-tales, a shift warning that lights
+      // from 6500, and a readout whose unit goes out with the engine.
+      { "type": "polygon", "name": "left", "rect": [40, 340, 110, 80], "color": "#35f08aff", "off": "#0b2a18ff", "radius": 4,
+        "points": [[0, 0.5], [0.45, 0], [0.45, 0.28], [1, 0.28], [1, 0.72], [0.45, 0.72], [0.45, 1]],
+        "bind": { "indicator": "TURN_LEFT", "property": "lit" } },
+      { "type": "label", "name": "beam", "rect": [200, 340, 260, 80], "text": "HIGH BEAM", "font": "hack-bold-32",
+        "color": "#3a8bffff", "off": "#0b1426ff", "valign": "middle",
+        "bind": { "indicator": "HIGH_BEAM", "property": "lit" } },
+      { "type": "label", "name": "shift", "rect": [540, 340, 170, 80], "text": "SHIFT", "font": "hack-bold-48",
+        "color": "#ff3b30ff", "valign": "middle", "haze": 8,
+        "bind": { "gauge": "RPM", "property": "lit", "on_from": 6500 } },
+      { "type": "label", "name": "revs", "rect": [730, 340, 230, 80], "text": "0", "font": "hack-bold-48",
+        "color": "#e6fff0ff", "off": "#2a3a30ff", "align": "right", "valign": "middle",
+        "bind": [ { "gauge": "RPM", "max": 8000 },
+                  { "gauge": "RPM", "property": "lit", "on_from": 500 } ] }
+    ]
+  }
+}

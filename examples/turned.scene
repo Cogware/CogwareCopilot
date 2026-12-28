@@ -1,0 +1,43 @@
+// Widgets set at an angle: a straight bank turned with its scale as one
+// piece, and the kinds that are often turned alone.
+{
+  "width": 900, "height": 460, "antialias": true,
+  "root": {
+    "type": "panel", "rect": [0, 0, 900, 460], "background": "#0a0d0bff",
+    "children": [
+      // Laid out level and turned once: the bank, the marks that follow it
+      // and the word under them keep their places. It climbs, because a
+      // turn is clockwise and this one is negative.
+      { "type": "panel", "rect": [30, 120, 450, 170], "name": "idle", "background": "#00000000",
+        "rotate": -20, "rotate_contents": true, "children": [
+          { "type": "segbar", "rect": [35, 50, 380, 60], "name": "idle bank",
+            "segments": 10, "gap": 6, "value": 0.7, "fill": "#ccf80aff", "track": "#1c2408ff",
+            "accent": "#e8a808ff", "accent_track": "#2c2004ff", "haze": 4, "haze_strength": 0.5,
+            "bind": { "gauge": "RPM", "min": 0, "max": 2000 } },
+          { "type": "ruler", "rect": [0, 10, 450, 100], "follows": "idle bank", "flip": true, "offset": 5,
+            "ticks": 5, "length": 8, "width": 3, "color": "#1ecb74ff", "major_color": "#1ecb74ff",
+            "font": "hack-bold-24", "label_from": 0, "label_to": 2000, "label_scale": 1, "label_gap": 2,
+            "label_color": "#e8e6dcff" },
+          { "type": "label", "rect": [35, 122, 380, 30], "text": "IDLE", "font": "hack-bold-24",
+            "color": "#1ecb74ff", "align": "center", "haze": 5 } ] },
+
+      // Turned alone, each about the middle of its own box. A quarter turn
+      // of print is as sharp as the print is.
+      { "type": "label", "rect": [465, 210, 160, 30], "text": "BOOST PSI", "font": "hack-bold-24",
+        "color": "#e8e6dcff", "align": "center", "rotate": -90 },
+      { "type": "segbar", "rect": [570, 200, 200, 44], "vertical": false, "segments": 14, "gap": 3,
+        "value": 0.6, "fill": "#2bf0a0ff", "track": "#0d2a1eff", "rotate": -90, "name": "boost",
+        "bind": { "gauge": "MAP", "unit": "psi", "min": 0, "max": 20 } },
+      { "type": "sevenseg", "rect": [740, 60, 120, 60], "text": "85", "digits": 2, "color": "#ff8a3cff",
+        "ghost": "#2a1408ff", "haze": 5, "rotate": 12, "name": "clock" },
+      { "type": "led", "rect": [770, 170, 60, 60], "symbol": "turn_left", "color": "#35f08aff",
+        "off": "#0c2c1aff", "level": 1.0, "rotate": 45, "haze": 5 },
+      { "type": "polygon", "rect": [760, 270, 80, 50], "color": "#4c6a8aff", "rotate": 30,
+        "points": [[0, 0], [1, 0.5], [0, 1], [0.25, 0.5]] },
+      { "type": "sweep", "rect": [740, 340, 120, 90], "thickness": 14, "value": 0.6, "rotate": 160,
+        "points": [[0.05, 0.9], [0.3, 0.2], [0.7, 0.2], [0.95, 0.9]], "fill": "#ccf80aff", "track": "#1c2408ff" },
+      { "type": "line", "rect": [40, 400, 560, 8], "points": [[0, 0.5], [1, 0.5]], "width": 3,
+        "color": "#1c5a36ff", "rotate": 3 }
+    ]
+  }
+}

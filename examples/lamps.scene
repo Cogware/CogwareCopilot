@@ -1,0 +1,68 @@
+// What a lamp can carry: every built-in symbol, the same drawn as outlines,
+// a printed border, words, and a shape of its own.
+{
+  "width": 1000, "height": 440, "antialias": true,
+  "root": {
+    "type": "panel", "rect": [0, 0, 1000, 440], "background": "#0a0d0bff",
+    "children": [
+      { "type": "led", "rect": [20, 20, 72, 72], "symbol": "turn_left", "color": "#ffb000ff", "level": 1.0 },
+      { "type": "led", "rect": [108, 20, 72, 72], "symbol": "turn_right", "color": "#ffb000ff", "level": 1.0 },
+      { "type": "led", "rect": [196, 20, 72, 72], "symbol": "hazard", "color": "#ffb000ff", "level": 1.0 },
+      { "type": "led", "rect": [284, 20, 72, 72], "symbol": "warning", "color": "#ffb000ff", "level": 1.0 },
+      { "type": "led", "rect": [372, 20, 72, 72], "symbol": "high_beam", "color": "#ffb000ff", "level": 1.0 },
+      { "type": "led", "rect": [460, 20, 72, 72], "symbol": "low_beam", "color": "#ffb000ff", "level": 1.0 },
+      { "type": "led", "rect": [548, 20, 72, 72], "symbol": "brake", "color": "#ffb000ff", "level": 1.0 },
+      { "type": "led", "rect": [636, 20, 72, 72], "symbol": "parking_brake", "color": "#ffb000ff", "level": 1.0 },
+      { "type": "led", "rect": [724, 20, 72, 72], "symbol": "battery", "color": "#ffb000ff", "level": 1.0 },
+      { "type": "led", "rect": [812, 20, 72, 72], "symbol": "oil", "color": "#ffb000ff", "level": 1.0 },
+      { "type": "led", "rect": [900, 20, 72, 72], "symbol": "engine", "color": "#ffb000ff", "level": 1.0 },
+      { "type": "led", "rect": [20, 110, 72, 72], "symbol": "coolant", "color": "#ffb000ff", "level": 1.0 },
+      { "type": "led", "rect": [108, 110, 72, 72], "symbol": "fuel", "color": "#ffb000ff", "level": 1.0 },
+      { "type": "led", "rect": [196, 110, 72, 72], "symbol": "seatbelt", "color": "#ffb000ff", "level": 1.0 },
+      { "type": "led", "rect": [284, 110, 72, 72], "symbol": "door", "color": "#ffb000ff", "level": 1.0 },
+      { "type": "led", "rect": [372, 110, 72, 72], "symbol": "washer", "color": "#ffb000ff", "level": 1.0 },
+      { "type": "led", "rect": [460, 110, 72, 72], "symbol": "bulb", "color": "#ffb000ff", "level": 1.0 },
+      { "type": "led", "rect": [548, 110, 72, 72], "symbol": "fog", "color": "#ffb000ff", "level": 1.0 },
+      { "type": "led", "rect": [636, 110, 72, 72], "symbol": "rear_fog", "color": "#ffb000ff", "level": 1.0 },
+      { "type": "led", "rect": [724, 110, 72, 72], "symbol": "cruise", "color": "#ffb000ff", "level": 1.0 },
+      { "type": "led", "rect": [812, 110, 72, 72], "symbol": "abs", "color": "#ffb000ff", "level": 1.0 },
+      { "type": "led", "rect": [20, 200, 28, 28], "symbol": "seatbelt", "color": "#ffb000ff", "level": 1.0 },
+      { "type": "led", "rect": [60, 200, 28, 28], "symbol": "door", "color": "#ffb000ff", "level": 1.0 },
+      { "type": "led", "rect": [100, 200, 28, 28], "symbol": "washer", "color": "#ffb000ff", "level": 1.0 },
+      { "type": "led", "rect": [140, 200, 28, 28], "symbol": "bulb", "color": "#ffb000ff", "level": 1.0 },
+      { "type": "led", "rect": [180, 200, 28, 28], "symbol": "fog", "color": "#ffb000ff", "level": 1.0 },
+      { "type": "led", "rect": [220, 200, 28, 28], "symbol": "rear_fog", "color": "#ffb000ff", "level": 1.0 },
+      { "type": "led", "rect": [260, 200, 28, 28], "symbol": "cruise", "color": "#ffb000ff", "level": 1.0 },
+      { "type": "led", "rect": [300, 200, 28, 28], "symbol": "abs", "color": "#ffb000ff", "level": 1.0 },
+      // The same symbols drawn as outlines, as a plate prints them.
+      { "type": "led", "rect": [20, 250, 72, 72], "symbol": "oil", "symbol_style": "outline", "stroke": 3, "color": "#35f08aff", "level": 1.0 },
+      { "type": "led", "rect": [108, 250, 72, 72], "symbol": "battery", "symbol_style": "outline", "stroke": 3, "color": "#35f08aff", "level": 1.0 },
+      { "type": "led", "rect": [196, 250, 72, 72], "symbol": "high_beam", "symbol_style": "outline", "stroke": 3, "color": "#3a8bffff", "level": 1.0 },
+      // A printed outline with the lamp filling it: out, and lit.
+      { "type": "led", "rect": [300, 250, 96, 72], "symbol": "turn_left", "border": "#c8c8c8ff", "stroke": 3,
+        "color": "#35f08aff", "off": "#2a2e2cff", "level": 0.0 },
+      { "type": "led", "rect": [410, 250, 96, 72], "symbol": "turn_right", "border": "#c8c8c8ff", "stroke": 3,
+        "color": "#35f08aff", "off": "#2a2e2cff", "level": 1.0, "haze": 8 },
+      // Words on a lamp: lit through a dark legend, and a legend that is itself the lamp.
+      { "type": "led", "rect": [540, 250, 150, 40], "legend": "SENSOR", "font": "hack-bold-24", "mask": "#120a02ff",
+        "color": "#ffb000ff", "off": "#3a2507ff", "level": 1.0, "radius": 4 },
+      { "type": "led", "rect": [540, 300, 150, 40], "legend": "RESERVE", "font": "hack-bold-24", "mask": "#120a02ff",
+        "color": "#ffb000ff", "off": "#3a2507ff", "level": 0.0, "radius": 4 },
+      { "type": "led", "rect": [710, 250, 120, 40], "legend": "BRAKE", "font": "hack-bold-24", "color": "#ff4030ff", "level": 1.0, "haze": 6 },
+      { "type": "led", "rect": [710, 300, 120, 40], "legend": "CRUISE", "font": "hack-bold-24", "color": "#35f08aff", "level": 0.0 },
+      // A symbol with its name under it.
+      { "type": "led", "rect": [850, 240, 110, 110], "symbol": "seatbelt", "legend": "BELTS", "font": "hack-16",
+        "color": "#ff4030ff", "level": 1.0 },
+      // A lamp in a shape of its own: a round one, and an arrow drawn as an outline.
+      { "type": "led", "rect": [20, 350, 60, 60], "radius": 30, "color": "#ff4030ff", "level": 1.0, "haze": 10 },
+      { "type": "led", "rect": [100, 350, 60, 60], "radius": 30, "color": "#ff4030ff", "off": "#2a0806ff", "level": 0.0,
+        "border": "#808080ff", "stroke": 2 },
+      { "type": "led", "rect": [190, 350, 110, 70], "color": "#ffb000ff", "off": "#33270cff", "level": 1.0,
+        "border": "#e8e6dcff", "stroke": 3,
+        "points": [[0.5, 0], [1, 0.55], [0.72, 0.55], [0.72, 1], [0.28, 1], [0.28, 0.55], [0, 0.55]] },
+      { "type": "led", "rect": [320, 350, 110, 70], "color": "#ffb000ff", "off": "#33270cff", "level": 0.0,
+        "border": "#e8e6dcff", "stroke": 3,
+        "points": [[0.5, 0], [1, 0.55], [0.72, 0.55], [0.72, 1], [0.28, 1], [0.28, 0.55], [0, 0.55]] }
+    ]
+  }
+}

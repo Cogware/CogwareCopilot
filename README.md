@@ -8,6 +8,7 @@ desktop simulator and on real hardware.
 ```
 cargo run -p copilot-sim  -- examples/cluster.scene    # watch it, hot-reloads on save
 cargo run -p copilot-sim  -- --rig examples/touch.rig examples/touch.scene  # poke it: the mouse is the finger
+cargo run --release -p copilot-sim -- --sweep examples/cluster.scene  # time it: every reading swept, no window
 cargo run -p copilot-edit -- examples/cluster.scene    # edit it
 cargo run -p copilot-edit -- examples/z31.rig          # edit a car's three screens at once
 cargo run -p copilot-edit -- examples/touch.rig        # pages, tell-tales and the pins behind them
@@ -15,39 +16,115 @@ cargo run -p copilot-edit -- examples/touch.rig        # pages, tell-tales and t
 
 ## Editing a scene
 
-The top rows separate document commands, canvas settings and preview playback.
-Use **Open**, **Save**, **Undo** and **Redo** directly, or the menus for the rest.
-**Add widget** groups readable widget names by purpose; the scene format keeps
-its existing identifiers. Select a widget on the canvas or in the tree, then
-use **Widget properties** to edit it. Controls are grouped with units, searchable
-data sources and visible validation. Touch actions use **Apply touch action**
-and **Revert changes** so incomplete typing does not change the scene.
-**Scene source** edits the same document.
+The menu bar holds everything; the row under it holds what is used while
+laying a scene out: undo, the view, snapping, the drive-mode tabs when a rig
+is open, and the preview.
 
+- **Add** puts a new widget in the middle of the view, sized for the scene.
+  With a panel selected it goes inside the panel; otherwise it goes after the
+  selection.
+- **Properties** shows the selected widget in sections that fold: Content,
+  Data, Appearance, Shape, Layout and Touch. Colour bands sit with the colours
+  they replace and are typed in the gauge's own units. Each colour has
+  **Paste** and **Scene**, which offers the colours the scene already uses.
+  With nothing selected the pane shows the scene's own settings: size, CAN
+  address, shape, smoothing and where the light is.
+- **Edit outline…** (or **Edit points…**, **Edit profile…**, **Edit
+  values…**) in the Shape section shapes an outline, a path or a curve on the
+  canvas. An outline is edited like a sketch: points snap into line, each
+  corner takes a fillet or a chamfer, an edge takes a typed length and angle
+  or a notch, and a shape can be mirrored about its middle. See
+  `docs/widgets.md`.
+- **Add > Ready-made** has a whole round gauge (rim, face, numbered scale,
+  pointer and caption, already centred on one another) and the two sorts of
+  symbol lamp: one whose symbol lights, and one whose box lights behind a
+  dark symbol.
+- **The Align row** under the toolbar lines up, spaces and sizes whatever is
+  selected, one press each. With several selected the one selected last
+  stays put and the rest move to it; with one, it is placed in its container
+  or on the display. **Space evenly** equalises gaps, **Same width** and
+  **Same height** copy the last-selected widget's size. Alt+H and Alt+V
+  centre. Number boxes take sums: `2400/2-60`.
+- **Scale…** resizes the selection with everything inside it, text sizes
+  and line widths too. Dragging a handle of a group does the same, a corner
+  keeping the proportions, and Alt+drag does it to a single widget.
+- **Content > Typeface…** on a label picks a TrueType or OpenType file, and
+  **Size**, **Width** and **Weight** under it say how it is cut. The editor
+  writes a bitmap atlas named for those settings into a `fonts` folder
+  beside the scene, copies the typeface there, lists the atlas in the scene
+  and gives it to every selected label. The atlas is what the display reads;
+  the typeface stays so another size can be cut later. Scaling a label cuts
+  its atlas again at the new size. Nothing is deleted: **Cluster > Check**
+  notes the atlases no scene lists any more.
+- **Repeat…** makes a row or column of copies a fixed step apart and can
+  number them, which is the numerals of a scale in one go.
+- **Duplicate** (Ctrl+D) drops the copy a step away and selects it.
+  **Duplicate in place** (Ctrl+Shift+D) leaves it exactly over the original:
+  the start of an underline or backing of the same size. **Copy size** and
+  **Paste size** carry a width and height from one widget to others.
+- **Layout > Lean** tips a widget over inside its box, for bars and digits
+  that lean as an eighties digital dash has them, and **Rotate** turns one,
+  or a whole group, to any angle.
+- **Light and depth** gives any widget a **Haze** (the glow round what is
+  lit), a **Shadow** with a soft edge, and a **Sunk edge** for a window set
+  back behind the face. They go to everything selected.
+- **Data > Turns on** lights a lamp, or shows a widget, at or above a
+  reading, at or below one, or between two.
+- Layout warns when a widget reaches past the display's edge, a widget being
+  dragged shows its distance to each edge of what it sits in, and **Cluster >
+  Check** lists a copy left lying exactly on its original.
+- **Copy**, **Cut** and **Paste** (Ctrl+C, X, V) carry widgets as scene text,
+  so they paste into another scene or another window where they were.
+  **Copy to other modes** puts the selection into the same display's scene
+  in every other drive mode, over the widget of the same name.
+- **File > New cluster…** asks for the displays and the drive modes and
+  writes a rig and an empty scene for each, into a folder that does not
+  already hold them.
+- **Cluster > Set up a board…** puts the car on a display board: pick
+  which of the rig's displays it is, the board, whether it stands alone or
+  has a server on the bus, and the card or the port. A Raspberry Pi board
+  gets a boot card with its kernel, a board file and the open rig with its
+  scenes, pictures and font atlases: only removable drives are listed, the write asks first and is read
+  back, and **Save image…** writes the same card to a file. A board that is
+  flashed over a cable runs its package's command, shown before it runs.
+  The window says how many problems Check found, and refuses a board with
+  fewer pins than the rig gives the display or a panel of another size.
+- **Boards…** in that window is where another board is supported, with no
+  build of the editor: a board file for a Pi wired differently, or a
+  package folder for a board with its own firmware, such as an ESP32 or an
+  STM32 that is flashed and has no card at all. `docs/boards.md` has the
+  format and `docs/board-examples/` a package of each kind.
+- The built-in kernels come from `copilot-edit/bundle/`, filled by
+  `copilot-edit/scripts/bundle-kernels.sh` and embedded when the editor is
+  built. `copilot-edit --card-image OUT | --card-write DEVICE | --flash
+  [--port PORT]` with `--board ID|FILE.json|FOLDER [--role
+  standalone|client] [--display NAME] CAR.rig` does the same with no window.
+- **Cluster > Check…** lists what is wrong across every display and mode:
+  scenes that do not load, missing files, widgets past the glass, gauges
+  with no data source, pins whose label names a different lamp. Clicking a
+  widget's name selects it.
+- **Source** edits the same document as text.
+- **Cluster** holds what belongs to the car: drive modes, GPIO pins, menus,
+  the connection and the upload. The first three need a rig open.
+- **Preview** is Off, Fixed (the values in the **Values** tab), Sweep or
+  Drive. Nothing in the preview is saved. **Send to car** is a separate tick
+  that sends the preview values over the live connection; uploading a scene
+  is a different operation.
 - **File > New scene**, **Open scene or rig** and **Examples** ask before
-  discarding unsaved scenes, including other displays in a rig. **Save all scenes**
-  saves those documents together and reports any files that could not be saved.
-  In a rig, **Export scene copy** saves another copy without changing the file
-  referenced by the rig; it does not copy external assets.
-- **Fit scene** restores the whole canvas view. **100%** uses one screen point
-  per scene pixel. **Snap to edges** and **Grid** control placement; hold Ctrl
-  while dragging to bypass snapping.
-- **Preview** controls simulated or recorded readings without modifying the
-  document. **Playback options** contains log selection, timing and sweep speed.
-  **Send simulated readings** is a separate, explicit choice that writes values
-  to a connected controller; uploading a scene is a different operation.
-- **View > Interface size** enlarges text and controls without changing the
-  scene resolution. **Help > Editor guide and shortcuts**, or F1, explains the
-  workflows and keyboard shortcuts.
+  discarding unsaved scenes, including other displays in a rig. **Save all
+  scenes** saves those documents together. In a rig, **Export scene copy**
+  saves another copy without changing the file the rig refers to.
+- **View > Interface size** enlarges text and controls. **Help**, or F1,
+  lists where each job is done and the keys.
 
 Invalid source is labelled clearly and disables widget edits against an old
-preview. Repair it in **Scene source** before saving or uploading.
+preview. Repair it in **Source** before saving or uploading.
 **File > Format source** asks before removing comments, and Ctrl+Z restores
 the original text.
 
 ## Engine simulation
 
-Enable **Use preview values**, then **Play drive**. **Playback options > Generic
+Set **Preview** to **Drive**. **Options > Generic
 engine** is the default source, with road driving, idle, acceleration and overrun
 scenarios. **Cold engine on restart** starts at ambient temperature; otherwise
 the engine begins warm. **Restart drive** resets the simulation, including
@@ -61,9 +138,9 @@ state. Measured AFR has sensor lag, mixture variation and transient error rather
 than copying target AFR. This is a generic petrol-engine demonstration for
 dashboard design, not an ECU calibration or diagnostic prediction.
 
-**Fill preview values** takes a static snapshot and stops playback/sweeping.
+**Fill** in the Values tab takes a static snapshot and stops playback/sweeping.
 It changes neither scene text nor authored values. **All generated readings**
-in Playback options shows the entire catalogue, even values not bound to the
+in Options shows the entire catalogue, even values not bound to the
 current scene, with a name filter and clear **Simulated**, **Recorded** or
 **Nominal demo value** labels. Unsupported equipment and diagnostic counters
 use explicit nominal defaults instead of arbitrary animation. Indicator lights
@@ -75,11 +152,11 @@ as speed/RPM/load condition the missing simulated channels. Seeking or looping
 restarts generated transients; generated values are not recovered measurements.
 The command-line `--watch --drive` path uses the same model to fill its selected
 log (US06 unless `--log` is supplied). Transmission remains an explicit
-**Send simulated readings** choice in the editor.
+**Send to car** tick in the editor.
 
 ## Editor connections
 
-Open **File > Connections** (or **Connections** in the status bar).
+Open **Cluster > Connections** (or **Connections** in the status bar).
 For Bluetooth, choose **Find devices**, select the controller by name and
 address, then **Connect**. Discovery and connection run in the background;
 progress is shown and either can be cancelled without stopping the editor.
@@ -89,16 +166,26 @@ uses an address on a network the computer and controller already share.
 The connection window shows live readings. Closing it leaves the connection
 open; **Disconnect** explicitly ends it. **Configure controller Wi-Fi** sends
 network settings through the existing Bluetooth connection, without opening a
-second one. The protocol does not acknowledge saving those settings.
+second one. The controller joins at once and keeps them in its flash; the
+protocol does not acknowledge them.
 
-**File > Upload to display** sends the open scene or rig definition. Disconnect
+The same links work without a window: `copilot-edit --network NAME
+[--passphrase WORDS]` sends a network, `--console 0x01` prints what a node has
+been saying, and `--push FILE --node 0x01 --kind firmware` updates one.
+
+A scene, pushed from the window or with `--push FILE --kind scene`, takes the
+fonts it lists with it. The display is asked first whether it already holds
+each atlas, byte for byte, and only those it lacks are sent, ahead of the
+scene. A display that keeps no fonts is sent the scene alone.
+
+**Cluster > Upload** sends the open scene or rig definition. Disconnect
 the live connection first, choose the controller, target display and mode, then
 upload. The active display and mode initialise the destination; rigs offer names
 rather than only numeric addresses. Upload defaults to **Current scene**; choose
 **Rig definition** explicitly to send the rig without its scene files or assets.
-Progress follows the
-display's acknowledgement; cancelling waits for the controller to release the
-transfer and reports if that acknowledgement does not arrive.
+Progress follows the display's acknowledgement; cancelling waits for the
+controller to release the transfer and reports if that acknowledgement does not
+arrive.
 
 ## The crates
 
@@ -106,7 +193,7 @@ transfer and reports if that acknowledgement does not arrive.
 | --- | --- | --- |
 | `copilot` | `#![no_std]` + `alloc` | The whole toolkit. **One dependency** -- [`cogware-can`](https://codeberg.org/Cogware/CogwareCan), the gauge spec a scene binds to -- and it builds for `aarch64-unknown-none`. |
 | `copilot-sim` | std | A window that renders a scene and reloads it when the file changes. |
-| `copilot-edit` | std | Visual editor: live preview, outliner, drag to move, preview values. |
+| `copilot-edit` | std | Visual editor: live preview, widget list, drag to move, preview values. |
 | `fontconv` | std, host only | Converts a TTF into the bitmap atlas `copilot::font` reads. |
 
 Nothing flows the other way. A bare-metal consumer links `copilot` and pays for
@@ -155,10 +242,17 @@ none of the rest.
   is built from `cogware-can`'s own settings table, so the day the bus spec
   grows a setting the menu grows a row and no file here is edited. A menu
   longer than the box it is drawn in scrolls to keep the cursor on the screen.
+  The editor's **Menus...** button, beside GPIO pins, adds and arranges a
+  rig's menus with a preview a mouse can press.
+  A single row can be one too: `{ "setting": "brightness", "label": "Lights off", "step": 10 }`
+  among a menu's own items takes its range and value from the spec.
 - **Images and animation.** QOI and GIF decoders, both written here; property
   animation with easing curves; GIF playback with pause, seek and speed.
-- **Bitmap fonts.** A 5x7 face is compiled in so labels work immediately;
-  `fontconv` builds a better one from any TTF you have the right to use.
+- **Bitmap fonts.** A 5x7 face and Hack at four sizes are compiled in, so
+  labels work immediately; the editor, or `fontconv` by hand, cuts another
+  from any TTF you have the right to use, and a scene lists the ones it
+  wants. An atlas carries
+  coverage, so antialiased text has smooth edges, magnified or not.
 - **Runtime-agnostic async.** Plain `core::future`; the crate spawns nothing and
   owns no executor.
 
@@ -186,6 +280,9 @@ none of the rest.
 
 Every widget type is listed in [`docs/widgets.md`](docs/widgets.md), which also
 covers what a `bind` may say and how it sits alongside an `animate`.
+
+Coordinates and pixel sizes run to 16384 either way and sweep angles to ten
+turns; a scene naming more is refused when it is built.
 
 ## A rig
 
@@ -222,27 +319,27 @@ endpoints it configures the port from. An input does **not** light its own
 lamp: it reports the change with `bus::BusView::report_lamp`, the master folds
 the bit into the real `INDICATORS` frame, and the lamp comes back on the bus —
 on this screen and every other one at once. `Pins::lamp_states` hands the whole
-loom over in one frame after a boot or a bus drop. The editor's **GPIO pins** button edits
-the lot, with a picker for all sixty-four tell-tales. Its logical pin numbers
-are not physical connector numbers. Drafts require review before saving, and
-the dialog protects them when changing pins or displays or closing. Saving
-updates the rig file, not connected hardware; these changes are separate from
-scene undo.
+loom over in one frame after a boot or a bus drop. The editor's **GPIO pins**
+button edits the lot, with a picker for all sixty-four tell-tales. Its logical
+pin numbers are not physical connector numbers. Drafts require review before
+saving, and the dialog protects them when changing pins or displays or closing.
+Saving updates the rig file, not connected hardware; these changes are separate
+from scene undo.
 
 For a value-driven output, choose **Use as > Value threshold** (which selects
-Output), set the gauge, comparison and threshold, then review and save. For example,
-**RPM > 5000** commands HIGH above 5000 and LOW at or below it. Thresholds use the
-gauge's own unit shown beside the value, not a widget's converted or scaled
-display value. The rig accepts `above`, `at_least`, `below` or `at_most`, with
+Output), set the gauge, comparison and threshold, then review and save. For
+example, **RPM > 5000** commands HIGH above 5000 and LOW at or below it.
+Thresholds use the gauge's own unit shown beside the value, not a widget's
+converted or scaled display value. The rig accepts `above`, `at_least`, `below` or `at_most`, with
 exactly one comparison per output and no simultaneous indicator or button action.
 A missing gauge reading commands LOW; the latest received reading remains in use
 until the bus layer updates or clears it.
 
 The GPIO preview is one compact row of numbered lights. Hover for the wire label,
 mapping and state; click a light to configure its pin. Scroll horizontally for
-more pins rather than wrapping the labels. **Preview values** includes gauges
-and indicators used only by GPIO, even if no widget displays them. Enable
-**Use preview values** to try a threshold; sweeping and drive playback use the
+more pins rather than wrapping the labels. The **Values** tab includes gauges
+and indicators used only by GPIO, even if no widget displays them. Set
+**Preview** to **Fixed** to try a threshold; sweeping and drive playback use the
 same comparison as the runtime. Green means an output command is on, amber an
 input indicator is on, and a hollow light means no preview state is available.
 The strip never reads or drives physical pins.
@@ -254,12 +351,12 @@ inversion and driver circuitry remain the board's responsibility.
 
 The mode names are yours. Nothing in the format or the code knows "sport"
 from "rockcrawl" — a mode is whatever the car needs one for, and the editor's
-**Manage modes** dialog (beside the mode tabs) adds, renames and removes them,
+**Cluster > Drive modes** dialog adds, renames and removes them,
 with an explicit review before a file-changing operation. Adding a mode
-creates a scene file per display; removing one retains its scene files. Every display names a scene for
-every mode: a mode with no scene is an error rather than a fallback, because
-a car in track mode with a blank gauge is the failure the file exists to rule
-out. Switching modes at speed is CogwareCan's job — this crate only makes the
+creates a scene file per display; removing one retains its scene files. Every
+display names a scene for every mode: a mode with no scene is an error rather
+than a fallback, because a car in track mode with a blank gauge is the failure
+the file exists to rule out. Switching modes at speed is CogwareCan's job — this crate only makes the
 files carry it. `examples/z31.rig` is a cluster and two round gauges in three
 modes.
 
@@ -296,11 +393,17 @@ renders it headless and asserts on pixels, and checks that every scene in
 ## Building
 
 The desktop crates build on Linux and Windows, x86-64, with a plain `cargo
-build`; nothing in them names an OS API directly. On the platform you are on:
+build`; nothing in them names an OS API directly. `Cargo.toml` looks for the
+gauge spec in a checkout beside this one:
 
 ```
+git clone https://github.com/Cogware/CogwareCan.git
+git clone https://github.com/Cogware/CogwareCopilot.git
+cd CogwareCopilot
 cargo build --release --workspace
 ```
+
+Linux also needs the D-Bus headers, `libdbus-1-dev` on Debian.
 
 To build Windows binaries from Linux there are two routes. Either install a
 MinGW cross toolchain (`mingw-w64-gcc` on Arch, `gcc-mingw-w64-x86-64` on
@@ -322,6 +425,20 @@ Either way the executables land in `target/x86_64-pc-windows-gnu/release/`.
 Without any cross linker, `cargo check --target x86_64-pc-windows-gnu` still
 type-checks everything for Windows, which is what the toolchain file lists the
 target for.
+
+### Releases
+
+`.github/workflows/release.yml` builds and tests both platforms on GitHub. Set
+the version in `Cargo.toml`, tag that commit `v` and the same version, and push
+the tag: it drafts a release with an archive for each platform and their
+checksums, to be tried and then published by hand. Running the workflow from
+the Actions page does everything but the release. When a change here needs a
+newer `CogwareCan`, move `COGWARE_CAN_REV` in the workflow with it.
+
+An editor built there has no `copilot-edit/bundle/`, so it carries no
+Raspberry Pi kernels and its card maker offers only board packages. Writing a
+card directly needs Linux; on Windows, save an image and write it with a card
+tool.
 
 ## Contributing
 

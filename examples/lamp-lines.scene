@@ -1,0 +1,32 @@
+// Lamps drawn from outlines and open lines together, and symbols smaller
+// than the lamp they are on.
+{
+  "width": 900, "height": 300, "antialias": true,
+  "root": {
+    "type": "panel", "rect": [0, 0, 900, 300], "background": "#0a0d0bff",
+    "children": [
+      // A pump: a body with a window cut out of it, a foot, and a hose
+      // that is a line and nothing else.
+      { "type": "led", "name": "pump", "rect": [40, 50, 150, 180], "color": "#96fffaff", "off": "#12302eff",
+        "level": 1.0, "haze": 6, "haze_strength": 0.5,
+        "points": [ [[0.08, 0], [0.62, 0], [0.62, 0.88], [0.08, 0.88]],
+                    [[0.18, 0.12], [0.52, 0.12], [0.52, 0.4], [0.18, 0.4]],
+                    [[0, 0.92], [0.7, 0.92], [0.7, 1], [0, 1]],
+                    { "line": [[0.62, 0.5], [0.74, 0.5], [0.74, 0.76], [0.84, 0.82], [0.92, 0.74],
+                               [0.92, 0.32], [0.78, 0.14]], "width": 7 } ] },
+      // Nothing but lines, each as wide as the lamp's own stroke.
+      { "type": "led", "name": "waves", "rect": [240, 80, 160, 110], "color": "#ffb000ff", "off": "#33270cff",
+        "level": 1.0, "stroke": 8, "haze": 6,
+        "points": [ { "line": [[0.05, 0.3], [0.2, 0.15], [0.35, 0.3], [0.5, 0.45], [0.65, 0.3], [0.8, 0.15], [0.95, 0.3]] },
+                    { "line": [[0.05, 0.75], [0.2, 0.6], [0.35, 0.75], [0.5, 0.9], [0.65, 0.75], [0.8, 0.6], [0.95, 0.75]] } ] },
+      // One lamp each: the whole box lights, and the symbol on it is as
+      // large as symbol_scale says.
+      { "type": "led", "name": "full size", "rect": [450, 60, 130, 150], "symbol": "brake", "mask": "#140404ff",
+        "color": "#ff4030ff", "off": "#3a1210ff", "level": 1.0, "radius": 6 },
+      { "type": "led", "name": "two thirds", "rect": [600, 60, 130, 150], "symbol": "brake", "mask": "#140404ff",
+        "symbol_scale": 0.66, "color": "#ff4030ff", "off": "#3a1210ff", "level": 1.0, "radius": 6 },
+      { "type": "led", "name": "half", "rect": [750, 60, 130, 150], "symbol": "high_beam", "mask": "#040814ff",
+        "symbol_scale": 0.5, "color": "#4090ffff", "off": "#0c1a30ff", "level": 1.0, "radius": 6 }
+    ]
+  }
+}

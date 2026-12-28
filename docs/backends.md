@@ -50,12 +50,13 @@ Everything past these five is optional and defaults to something correct.
 | Capability | Read by | Set it when |
 |---|---|---|
 | `RETAINS_CONTENT` | **The renderer** — `frame()` repaints the damage rather than the screen | The buffer you are given still holds what you last drew |
-| `READ_BACK` | The host | `row_mut` returns rows, or `blend_span` composites |
+| `READ_BACK` | **The renderer** — a haze or soft shadow under half strength is drawn rather than skipped | `row_mut` returns rows, or `blend_span` composites |
 | `ACCELERATED` | The host | Drawing is hardware |
 | `SCRATCH` | **The renderer** — a cross-fade blends through the second buffer instead of cutting | You have the memory for a second full-size buffer |
 
-Only the first changes what the toolkit does; the other two are declarations
-for diagnostics. `Caps::NONE` is the conservative default.
+All but `ACCELERATED` change what the toolkit does; that one is a
+declaration for diagnostics. `Caps::NONE` is the conservative default, and
+for `READ_BACK` it costs a surface that does blend its faint hazes.
 
 `RETAINS_CONTENT` is a claim about the buffer you are about to draw into, not
 the one on the glass. A page flip hands back a buffer two frames old, and a GPU
@@ -70,6 +71,7 @@ When a scene loads, once:
 
 ```text
 render::upload_assets  ->  Surface::upload(id, pixels, w, h)
+render::upload_faces   ->  the same, for each bezel and dial
 ```
 
 Each frame:
@@ -80,8 +82,8 @@ render::frame  ->  Surface::begin_frame(&damage)
                    Surface::present(bounds)
 ```
 
-When the scene is replaced, `render::release_assets` hands the ids back to
-`Surface::release`.
+When the scene is replaced, `render::release_assets` and
+`render::release_faces` hand the ids back to `Surface::release`.
 
 Nothing between `begin_frame` and `present` allocates, and nothing there calls
 `upload`. That is enforced: `copilot/tests/no_alloc.rs` installs a counting
@@ -106,7 +108,8 @@ Each is handed geometry that is already clipped and returns whether it drew it.
 | `draw_image(dst, area, src, src_w, src_h)` | Image and animation widgets whose pixels you do not hold |
 | `draw_gradient(dst, area, from, to, vertical)` | Gradient panels |
 | `draw_texture(id, dst, area)` | Image and animation widgets whose pixels you do hold |
-| `draw_primitive(prim, area, color, aa)` | Every dial, needle, chart line and hub |
+| `draw_primitive(prim, area, color, aa)` | Every dial, needle, chart line and hub; rounded panels and the soft ends of bars |
+| `draw_outline(points, area, color, aa)` | Polygons and pointers drawn from an outline |
 
 **They decline rather than override** because hardware accelerates a case, not
 an operation. A blitter that fills rectangles up to 2048 wide has nothing to do
@@ -169,6 +172,12 @@ fn draw_texture(&mut self, id: TextureId, dst: Rect, area: Rect) -> bool {
 }
 ```
 
+A `bezel` and a `dial` are shaded a pixel at a time and never change, so
+`upload_faces` draws each once and offers it as `TextureId::Face { node }`.
+Taken, it is one quad a frame; declined, it is spans. Unlike a picture it has
+clear corners and a soft edge, so blend it by its alpha. A face whose look or
+size changes later has to be offered again.
+
 That impl is a compile-checked doctest on `TextureId`, so it cannot drift.
 `TextureId` is `#[non_exhaustive]`; match with `_ => false`.
 
@@ -178,7 +187,11 @@ That impl is a compile-checked doctest on `TextureId`, so it cannot drift.
 
 `draw_primitive` decides whether a cluster is worth accelerating. Arcs, discs
 and lines are drawn in software by sampling coverage inside every pixel they
-touch; to hardware each is one primitive.
+touch; to hardware each is one primitive. `draw_outline` is the same bargain
+for a filled outline, and `surface::outline::triangles` cuts one into
+triangles for hardware that draws nothing else. A node being faded with
+`Tree::set_opacity` is drawn whole and then veiled by one translucent
+`Primitive::Rect`.
 
 ```rust
 fn draw_primitive(&mut self, prim: Primitive, area: Rect, color: Color, aa: bool) -> bool {
@@ -199,6 +212,10 @@ fn draw_primitive(&mut self, prim: Primitive, area: Rect, color: Color, aa: bool
 - **`inner` is already clamped** to at most `outer`.
 - **Decline when `aa` is set and you cannot blend**, so the software path draws
   what the scene asked for.
+- **A colour may be translucent.** A widget's shadow is the widget's own
+  rectangles, shapes and outlines offered again in a half-clear colour, with
+  `aa` set; a backend that takes one must blend it, and one that cannot
+  should decline, `draw_rect` included.
 
 ### What it is worth
 
@@ -250,6 +267,19 @@ The renderer draws the *incoming* scene to the front buffer itself and hands
 you the *outgoing* one to blend back at `alpha`, so the two sum to one picture
 at every point of the fade.
 
+## A display that turns pages
+
+The page about to be drawn last held the frame from as many frames ago as
+there are pages, so this frame's damage is not enough to bring it up to
+date. `render::Pages` keeps what each page has missed: hand `turn` the
+frame's damage and it hands back what this page must have repainted.
+
+Where the pages are slow to read, as a framebuffer mapped uncached is,
+compose into a `MemorySurface` and copy to the page only the rectangles
+`turn` returns. The frame is then composed once however many pages there
+are, everything in it blends, and each pixel reaches the page once however
+many layers were painted to make it.
+
 ## What is still spans
 
 Seven-segment digits, segment bars, grids, polygon fills, and anything whose
@@ -260,8 +290,14 @@ the answer is to **batch**: accumulate spans into a vertex buffer and flush in
 
 `blend_span` is worth overriding directly. Its default reads the row back
 through `row_mut`; a surface that cannot be read gets pixels at least half
-covered written opaque and the rest left alone, which is the aliased picture
-rather than a wrong one.
+covered written opaque, a run of them to each `blit_span`, and the rest left
+alone, which is the aliased picture rather than a wrong one.
+
+`blend_run` is `blend_span` for many pixels of one colour, which is what the
+inside of an antialiased shape is. Its default fills when the colour is
+opaque and blends otherwise, and is right for any surface that draws for
+itself; one that passes its spans on to another, moved or counted, has to
+send a run the way it sends a blended span.
 
 ---
 
@@ -274,3 +310,4 @@ rather than a wrong one.
 - [ ] `draw_primitive` matches with `_ => false`, and declines blending it cannot do
 - [ ] Waiting happens in `begin_frame`
 - [ ] `upload` declines gracefully when there is no room
+- [ ] A `Face` texture and a translucent colour are blended, or declined

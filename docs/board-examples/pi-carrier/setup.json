@@ -1,0 +1,8 @@
+// A Raspberry Pi-class board with a kernel of its own, booted from a card.
+//
+// Beside this file: kernel8.img, config.txt, and a board.json saying which
+// GPIO each of the rig's pins is wired to.
+{
+  "name": "Pi carrier with its own kernel",
+  "install": "card",
+}

@@ -1,0 +1,38 @@
+// Two things a widget can do to what is inside it: cut it to its own
+// outline, and lean it as one picture.
+{
+  "width": 1000, "height": 420, "antialias": true,
+  "root": {
+    "type": "panel", "rect": [0, 0, 1000, 420], "background": "#1c1e20ff",
+    "children": [
+      // A plate with sloping shoulders. The ruling and the readout are laid
+      // out square in its box and cut to its outline.
+      { "type": "polygon", "name": "plate", "rect": [30, 30, 440, 360], "color": "#06120cff", "radius": 14, "clip": true,
+        "points": [[0.14, 0], [0.86, 0], [1, 0.32], [1, 1], [0, 1], [0, 0.32]],
+        "children": [
+          { "type": "grid", "rect": [0, 0, 440, 360], "pitch_x": 22, "pitch_y": 22, "width": 1, "color": "#1c5a36ff" },
+          { "type": "gradient", "rect": [0, 250, 440, 110], "from": "#06120c00", "to": "#35f08a50" },
+          { "type": "sevenseg", "rect": [80, 110, 280, 130], "text": "128", "digits": 3, "color": "#d8ffe6ff", "ghost": "#0d2a1aff", "thickness": 14, "haze": 8 }
+        ] },
+      // A round window cutting a picture that is larger than it is.
+      { "type": "roundrect", "name": "porthole", "rect": [500, 40, 150, 150], "radius": 75, "background": "#101418ff", "clip": true,
+        "children": [
+          { "type": "grid", "rect": [-20, -20, 200, 200], "pitch_x": 14, "pitch_y": 0, "width": 4, "color": "#3a8bffff", "lean": 30 },
+          { "type": "label", "rect": [0, 55, 150, 40], "text": "CLIP", "font": "hack-bold-32", "color": "#ffffffff", "align": "center", "valign": "middle" }
+        ] },
+      // One gauge laid out upright and leaned once, with everything in it.
+      { "type": "panel", "name": "leaning gauge", "rect": [690, 30, 280, 360], "lean": 12, "lean_contents": true,
+        "children": [
+          { "type": "frame", "rect": [0, 0, 190, 360], "color": "#35f08aff", "width": 3, "radius": 10 },
+          { "type": "segbar", "name": "fuel", "rect": [24, 24, 60, 312], "vertical": true, "segments": 14, "gap": 4, "value": 0.6,
+            "fill": "#e8ffe8ff", "track": "#1c5a36ff" },
+          { "type": "ruler", "rect": [84, 14, 100, 336], "follows": "fuel", "offset": 6, "ticks": 5, "major_every": 2,
+            "length": 10, "width": 3, "color": "#35f08aff", "major_color": "#35f08aff", "spine": true,
+            "font": "hack-bold-24", "label_color": "#35f08aff", "label_gap": 8,
+            "marks": [ { "at": 0, "text": "E" }, { "at": 0.5, "text": "1/2" }, { "at": 1, "text": "F" } ] }
+        ] },
+      { "type": "label", "rect": [500, 230, 170, 30], "text": "lean 60", "font": "hack-16", "color": "#8a8a8aff" },
+      { "type": "segbar", "rect": [500, 260, 170, 60], "lean": 60, "segments": 8, "gap": 3, "value": 0.7, "fill": "#ffb000ff", "track": "#33270cff" }
+    ]
+  }
+}

@@ -1,0 +1,54 @@
+// A bank whose columns have dashes of their own and never stand lower than
+// their first few, with a scale whose marks sit on the cells; a sloped bar
+// with round dots over it; and marks cut to a slope, measured down their
+// middles.
+{
+  "width": 1200, "height": 520, "antialias": true,
+  "root": {
+    "type": "panel", "rect": [0, 0, 1200, 520], "background": "#0a0d0bff",
+    "children": [
+      // Revs light the columns and boost is how tall they stand. Four dash
+      // patterns repeat along the bank, so no column lines up with the next.
+      { "type": "segbar", "name": "revs", "rect": [40, 60, 640, 330],
+        "segments": 28, "gap": 6, "value": 0.6, "height": 0.1, "height_min": 60, "div_gap": 3,
+        "fill": "#2bf0a0ff", "track": "#0d2a1eff", "track_shape": "envelope",
+        "zones": [ { "at": 0.86, "color": "#ff4030ff", "track": "#3a0c0aff" } ],
+        "dashes": [[14, 9, 12, 20, 8, 16, 11, 13], [10, 16, 9, 9, 14, 12, 18, 8, 10],
+                   [18, 8, 11, 15, 9, 13, 12, 17], [9, 13, 17, 8, 12, 10, 15, 11, 14]],
+        "edge_far": [[0, 0.62], [0.2, 0.3], [0.45, 0.1], [0.7, 0.02], [1, 0.08]],
+        "bind": [ { "gauge": "RPM", "min": 0, "max": 7000 },
+                  { "gauge": "MAP", "unit": "psi", "min": 0, "max": 20, "property": "height" } ] },
+      // One mark a thousand, each on the middle of the column that lights there.
+      { "type": "ruler", "name": "rev marks", "rect": [20, 40, 680, 460],
+        "follows": "revs", "marks_on": "cells", "offset": 10,
+        "ticks": 0, "length": 14, "width": 17, "major_color": "#2bf0a0ff",
+        "font": "hack-bold-24", "label_color": "#e8e6dcff", "label_gap": 8,
+        "marks": [ { "at": 1000, "text": "1" }, { "at": 2000, "text": "2" }, { "at": 3000, "text": "3" },
+                   { "at": 4000, "text": "4" }, { "at": 5000, "text": "5" },
+                   { "at": 6000, "text": "6", "color": "#ff4030ff" },
+                   { "at": 7000, "text": "7", "color": "#ff4030ff" } ] },
+
+      // A bar cut to a slope. Above it, dots: round marks stand clear of the
+      // slope without being cut to it.
+      { "type": "segbar", "name": "climb", "rect": [760, 200, 400, 190],
+        "segments": 20, "gap": 4, "value": 0.5, "fill": "#c5f014ff", "track": "#1c2408ff",
+        "edge_far": [[0, 0.9], [1, 0]],
+        "bind": { "gauge": "RPM", "min": 2000, "max": 8000 } },
+      { "type": "ruler", "name": "dots", "rect": [740, 40, 440, 360],
+        "follows": "climb", "flip": true, "offset": 12, "mark_shape": "round",
+        "ticks": 0, "length": 14, "width": 14, "major_color": "#1ecb74ff",
+        "font": "hack-bold-24", "label_color": "#1ecb74ff", "label_gap": 6,
+        "marks": [ { "at": 3000, "text": "3", "length": 14 }, { "at": 4000, "text": "4", "length": 14 },
+                   { "at": 5000, "text": "5", "length": 14 }, { "at": 6000, "text": "6", "length": 14 },
+                   { "at": 7000, "length": 30 } ] },
+      // Marks cut to a slope, each as long down its middle as `length` says.
+      { "type": "segbar", "name": "fall", "rect": [760, 410, 400, 80],
+        "segments": 20, "gap": 4, "value": 0.5, "fill": "#c5f014ff", "track": "#1c2408ff",
+        "edge_far": [[0, 0.45], [1, 0]],
+        "bind": { "gauge": "RPM", "min": 2000, "max": 8000 } },
+      { "type": "ruler", "name": "cut marks", "rect": [740, 400, 440, 110],
+        "follows": "fall", "flip": true, "length_at": "middle",
+        "ticks": 7, "length": 18, "width": 24, "major_color": "#1ecb74ff" }
+    ]
+  }
+}

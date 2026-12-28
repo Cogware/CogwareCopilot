@@ -1,0 +1,15 @@
+// A round gauge on an ESP32, flashed over its USB port.
+//
+// Beside this file: gauge.bin, the firmware built for the board, and
+// pack.sh, which packs the car's scenes into a data partition image.
+{
+  "name": "ESP32 round gauge",
+  "install": "flash",
+  "display": [240, 240],
+
+  "before": "Unplug the gauge from the car, then plug its USB port into this computer.",
+
+  // One program and its arguments. A package with two steps puts them in a
+  // script of its own, as here.
+  "flash": ["sh", "{board}/install.sh", "{port}", "{car}", "{rig}", "{display}", "{node}"],
+}

@@ -1,0 +1,8 @@
+// A gauge on an STM32, flashed through a debug probe. No port is asked for:
+// the probe is found by its flasher.
+{
+  "name": "STM32 gauge",
+  "install": "flash",
+  "display": [320, 240],
+  "flash": ["probe-rs", "download", "--chip", "STM32H743ZITx", "{board}/gauge.elf"],
+}

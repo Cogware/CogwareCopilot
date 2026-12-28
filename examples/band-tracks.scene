@@ -1,0 +1,36 @@
+// Colour bands that say what their cells look like before the reading
+// reaches them: a redline printed on the instrument, dark until it lights.
+{
+  "width": 1000, "height": 440, "antialias": true,
+  "root": {
+    "type": "panel", "rect": [0, 0, 1000, 440], "background": "#07090aff",
+    "children": [
+      // The same bank twice: one unlit colour right along it, then each
+      // band with its own.
+      { "type": "segbar", "name": "plain", "rect": [40, 40, 560, 60], "segments": 32, "gap": 3,
+        "value": 0.4, "fill": "#35f08aff", "track": "#0c2412ff",
+        "zones": [ { "at": 0.6, "color": "#ffc83cff" }, { "at": 0.8, "color": "#ff3b30ff" } ],
+        "bind": { "gauge": "RPM", "max": 8000 } },
+      { "type": "segbar", "name": "revs", "rect": [40, 130, 560, 60], "segments": 32, "gap": 3,
+        "value": 0.4, "fill": "#35f08aff", "track": "#0c2412ff",
+        "zones": [ { "at": 0.6, "color": "#ffc83cff", "track": "#30240aff" },
+                   { "at": 0.8, "color": "#ff3b30ff", "track": "#3a0c0aff" } ],
+        "bind": { "gauge": "RPM", "max": 8000 } },
+      // A bar along a path, its last quarter marked out in red.
+      { "type": "sweep", "name": "climb", "rect": [40, 230, 560, 170],
+        "points": [[0, 1], [0.6, 0], [1, 0]], "segments": 32, "gap": 3, "thickness": 26, "upright": true,
+        "value": 0.4, "fill": "#7fd4ffff", "track": "#0c2230ff",
+        "zones": [ { "at": 0.78, "color": "#ff3b30ff", "track": "#3a0c0aff" } ],
+        "bind": { "gauge": "RPM", "max": 8000 } },
+      // A dial cut into segments: cold in blue at the bottom, hot in red at
+      // the top, each printed on the unlit ring.
+      { "type": "arc", "name": "coolant", "rect": [660, 60, 300, 300], "start": 225, "end": 495,
+        "thickness": 34, "segments": 27, "gap": 2, "value": 0.4,
+        "fill": "#e6e6e6ff", "track": "#1a1c1eff",
+        "zones": [ { "at": 0, "color": "#4aa8ffff", "track": "#0c2236ff" },
+                   { "at": 0.2, "color": "#e6e6e6ff" },
+                   { "at": 0.85, "color": "#ff3b30ff", "track": "#3a0c0aff" } ],
+        "bind": { "gauge": "CLNT", "min": 40, "max": 120 } }
+    ]
+  }
+}
