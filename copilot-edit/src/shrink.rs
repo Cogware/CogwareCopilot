@@ -1,26 +1,16 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Shrinking a frame to the size it is shown at.
 //!
-//! The preview is a texture drawn at whatever scale fits the panel, and a
-//! 2400-pixel cluster fits at about a fifth. Sampled nearest-neighbour at
-//! that scale, four rows in five are simply not looked at, and a one-pixel
-//! gap between two cells of a bargraph is there or not depending on which
-//! row the sampler happened to land on. Half the cells looked joined. The
-//! picture people used to judge a gauge was lying about it.
-//!
-//! So a frame shown smaller than life is shrunk here first, every source
-//! pixel counted into the target pixel it falls in, and the GPU is only
-//! asked to scale by the fraction left over. A frame shown at life size or
-//! larger is left alone: nearest sampling is exactly right there, and is
-//! what keeps a zoomed-in pixel a crisp square.
+//! A 2400-pixel cluster fits the panel at about a fifth, and sampled
+//! nearest-neighbour at that scale a one-pixel gap between two cells is there
+//! or not depending on which row the sampler lands on. So a frame shown
+//! smaller than life is averaged down here first; one shown at life size or
+//! larger is left alone, which keeps a zoomed-in pixel a crisp square.
 
 /// Shrink an RGBA image of `w` by `h` to `tw` by `th`, averaging the source
 /// pixels each target pixel covers.
 ///
-/// A box filter: each target pixel is the mean of the source pixels whose
-/// centres fall in its footprint. Not the best filter there is, but the one
-/// whose result a person can predict -- a gap five pixels wide shown at a
-/// fifth is one pixel a fifth as bright as its neighbours, never absent.
+/// A box filter, so a thin gap dims in proportion rather than vanishing.
 /// Alpha is ignored and written opaque, since the frame is.
 #[must_use]
 pub fn shrink(rgba: &[u8], w: usize, h: usize, tw: usize, th: usize) -> Vec<u8> {
@@ -77,11 +67,8 @@ mod tests {
         let src = image(10, 10, |_, y| if y == 4 { 0 } else { 255 });
         let out = shrink(&src, 10, 10, 2, 2);
         assert_eq!(out.len(), 2 * 2 * 4);
-        let top_left = out[0];
-        assert!(
-            top_left > 190 && top_left < 215,
-            "got {top_left}, want about 204"
-        );
+        // Twenty white pixels of twenty-five: 255 * 20 / 25.
+        assert_eq!(out[0], 204);
         assert_eq!(out[2 * 4], 255, "the bottom half has no line in it");
     }
 
@@ -136,5 +123,11 @@ mod tests {
         let src = image(2, 2, |x, _| (x * 200) as u8);
         let out = shrink(&src, 2, 2, 5, 5);
         assert_eq!(out.len(), 5 * 5 * 4);
+        // Columns 0 to 2 fall in the dark source column and 3 and 4 in the
+        // light one, on every row.
+        for row in out.as_chunks::<20>().0 {
+            let greys: Vec<u8> = row.as_chunks::<4>().0.iter().map(|p| p[0]).collect();
+            assert_eq!(greys, [0, 0, 0, 200, 200]);
+        }
     }
 }

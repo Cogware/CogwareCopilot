@@ -10,6 +10,7 @@ fn precise_thresholds_survive_serialisation() {
             at,
             color: Color::WHITE,
             cursor: None,
+            track: None,
         };
         let text = to_json(&[z]);
         assert!(text.contains(&format!("\"at\": {at},")), "{text}");
@@ -22,11 +23,13 @@ fn sorting_the_scene_does_not_move_the_row_being_dragged() {
         at: 0.8,
         color: Color::rgb(255, 0, 0),
         cursor: None,
+        track: None,
     };
     let high = Zone {
         at: 0.7,
         color: Color::rgb(0, 255, 0),
         cursor: None,
+        track: None,
     };
     let mut draft = BandDraft::of(&[low, high]);
     let sorted = [high, low];
@@ -44,17 +47,19 @@ fn showing_bands_never_clamps_off_scale_thresholds() {
             at: -0.1,
             color: Color::WHITE,
             cursor: None,
+            track: None,
         },
         Zone {
             at: 1.5,
             color: Color::WHITE,
             cursor: None,
+            track: None,
         },
     ];
     for _ in 0..3 {
         let _ = ctx.run(egui::RawInput::default(), |ctx| {
             egui::CentralPanel::default().show(ctx, |ui| {
-                assert!(zone_rows(ui, &zones, Color::WHITE, true).is_none());
+                assert!(zone_rows(ui, &zones, Color::WHITE, true, true, None).is_none());
             });
         });
     }

@@ -87,7 +87,7 @@ impl App {
                 ui.horizontal(|ui| {
                     ui.strong("GPIO").on_hover_text(
                         "Preview commands, not measured voltages. Hover a light for its mapping and state.");
-                    configure = ui.small_button("Configure...")
+                    configure = ui.small_button("Configure…")
                         .on_hover_text("Edit GPIO mappings. Clicking a light opens that pin.").clicked();
                     if row.is_empty() {
                         ui.weak(format!("{count} pins; none mapped"));
@@ -135,6 +135,7 @@ impl App {
     }
 }
 
+/// One pin's light: a filled or hollow dot and the pin number.
 fn dot(ui: &mut egui::Ui, pin: u8, out: bool, what: &str, level: Level) -> egui::Response {
     ui.push_id(("gpio-preview-pin", pin), |ui| {
         let (rect, response) = ui.allocate_exact_size(egui::vec2(36.0, 24.0), egui::Sense::click());
@@ -172,6 +173,7 @@ fn dot(ui: &mut egui::Ui, pin: u8, out: bool, what: &str, level: Level) -> egui:
     .inner
 }
 
+/// The pin's own label, or what it is wired to when it has none.
 fn describe(p: &Pin) -> String {
     if let Some(label) = &p.label {
         return label.clone();
@@ -226,9 +228,6 @@ fn action_word(action: &Action) -> String {
     }
 }
 
-#[cfg(test)]
-mod tests;
-
 fn threshold_text(threshold: &copilot::gpio::Threshold) -> String {
     use copilot::gpio::Comparison;
     let operator = match threshold.comparison {
@@ -244,5 +243,6 @@ fn threshold_text(threshold: &copilot::gpio::Threshold) -> String {
 }
 
 #[cfg(test)]
-#[path = "gpio_strip/layout_tests.rs"]
 mod layout_tests;
+#[cfg(test)]
+mod tests;

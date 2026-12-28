@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
+//! Playback fills every supported channel, and recorded values win over the model.
+
 use super::*;
 use crate::drive::Channel;
 use copilot::cogware_can as can;

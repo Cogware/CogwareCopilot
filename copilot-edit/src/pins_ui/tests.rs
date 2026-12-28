@@ -183,7 +183,7 @@ fn a_mapping_is_written_only_after_review_and_success_matches_the_saved_fields()
     draft.dir = copilot::gpio::Dir::Out;
     draft.active = copilot::gpio::Level::Low;
     draft.pull = copilot::gpio::Pull::Up;
-    click(&mut app, &ctx, "Review & save mapping…");
+    click(&mut app, &ctx, "Save mapping…");
     assert_eq!(std::fs::read_to_string(&path).unwrap(), original);
     click(&mut app, &ctx, "Save pin mapping");
     let dialog = app.pins_dialog.as_ref().unwrap();
@@ -213,7 +213,7 @@ fn close_and_remove_require_explicit_draft_or_mapping_decisions() {
         .as_mut()
         .unwrap()
         .label = "unsaved".into();
-    click(&mut app, &ctx, "Close GPIO");
+    click(&mut app, &ctx, "Close");
     assert!(app.pins_dialog.is_some());
     assert!(matches!(
         app.pins_dialog.as_ref().unwrap().pending,
@@ -245,7 +245,7 @@ fn reducing_the_count_requires_confirmation_before_unmapping_pins() {
     let original = std::fs::read_to_string(&path).unwrap();
     let ctx = egui::Context::default();
     app.pins_dialog.as_mut().unwrap().count = 2;
-    click(&mut app, &ctx, "Review pin count…");
+    click(&mut app, &ctx, "Change pin count…");
     assert_eq!(std::fs::read_to_string(&path).unwrap(), original);
     click(&mut app, &ctx, "Save pin count");
     let pins = &app.rig.as_ref().unwrap().rig.displays[0].pins;
@@ -270,7 +270,7 @@ fn failed_save_keeps_the_draft_and_never_claims_success() {
     let dialog = app.pins_dialog.as_mut().unwrap();
     dialog.editing.as_mut().unwrap().label = "unsaved".into();
     let ctx = egui::Context::default();
-    click(&mut app, &ctx, "Review & save mapping…");
+    click(&mut app, &ctx, "Save mapping…");
     click(&mut app, &ctx, "Save pin mapping");
     let dialog = app.pins_dialog.as_ref().unwrap();
     assert!(dialog.pin_dirty());

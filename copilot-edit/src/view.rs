@@ -11,10 +11,8 @@ use copilot::Point;
 
 /// Half the width of a handle's clickable square, in screen points.
 ///
-/// Screen rather than scene pixels: a 2400-pixel cluster scaled to fit a
-/// window shrinks a scene-pixel target to under two physical pixels, which is
-/// not a thing anyone can hit with a mouse. Aiming is done in the units the
-/// hand works in.
+/// Screen rather than scene pixels, so a handle on a 2400-pixel cluster
+/// scaled to fit a window is still a target a mouse can hit.
 pub const GRAB_PX: f32 = 6.0;
 
 /// How the preview is framed: fitted to the panel, or zoomed and dragged.
@@ -30,13 +28,11 @@ pub struct Camera {
     pub pan: (f32, f32),
 }
 
-/// The closest a scene pixel may shrink to, and the furthest it may grow.
-///
-/// The floor stops a click mapping every pixel of a huge scene to the same
-/// place; the ceiling stops a stray scroll turning one pixel into the whole
-/// panel with no obvious way back.
+/// The smallest a scene pixel may be drawn, in screen points, so a click
+/// does not map every pixel of a huge scene to the same place.
 pub const MIN_ZOOM: f32 = 0.02;
-/// The largest a scene pixel may be drawn, in screen points.
+/// The largest a scene pixel may be drawn, in screen points, so a stray
+/// scroll cannot turn one pixel into the whole panel.
 pub const MAX_ZOOM: f32 = 64.0;
 /// How large, in screen points, a widget is drawn when a mode focuses it.
 ///
@@ -72,12 +68,8 @@ impl Camera {
         }
     }
 
-    /// Zoom by `factor`, keeping whatever is under `cursor` under it.
-    ///
-    /// Anchoring on the pointer rather than the centre is what makes a wheel
-    /// usable for looking at a detail: zooming about the middle pushes the
-    /// thing being examined off the edge, and the pan needed to bring it back
-    /// is a second gesture nobody should have to think about.
+    /// Zoom by `factor`, keeping whatever is under `cursor` under it, so the
+    /// detail being examined does not slide off the panel.
     pub fn zoom_at(
         &mut self,
         cursor: (f32, f32),
@@ -125,21 +117,17 @@ impl Camera {
     }
 
     /// Frame `rect` -- one widget's box in scene pixels -- rather than the
-    /// whole scene.
-    ///
-    /// For a mode about to work on one widget, whose handles have to be big
-    /// enough to aim at. `view` centres the *scene* and then applies `pan` in
-    /// screen points, so centring a widget is the offset of its middle from
-    /// the scene's, scaled, and negated.
+    /// whole scene, for a mode about to work on that widget's handles.
     pub fn focus(&mut self, rect: copilot::Rect, scene: (u32, u32)) {
         let (w, h) = (rect.size.w.max(1) as f32, rect.size.h.max(1) as f32);
-        // Big enough to drag a handle on without filling the panel edge to
-        // edge, whatever size the widget is in the scene.
         let scale = (FOCUS_SIZE / w.max(h)).clamp(MIN_ZOOM, MAX_ZOOM);
         let (sw, sh) = (scene.0.max(1) as f32, scene.1.max(1) as f32);
         let cx = rect.left() as f32 + w / 2.0;
         let cy = rect.top() as f32 + h / 2.0;
         self.zoom = Some(scale);
+        // `view` centres the scene and then applies `pan` in screen points,
+        // so centring a widget is the offset of its middle from the scene's,
+        // scaled and negated.
         self.pan = (-(cx - sw / 2.0) * scale, -(cy - sh / 2.0) * scale);
     }
 
@@ -235,8 +223,6 @@ mod tests {
         Point { x, y }
     }
 
-    // --- the view mapping ---
-
     /// A 200x100 scene in a 400x400 box: fits on width, letterboxed vertically.
     fn wide() -> View {
         View::fit((200, 100), (0.0, 0.0), (400.0, 400.0))
@@ -274,8 +260,8 @@ mod tests {
 
     #[test]
     fn a_click_above_the_image_is_a_negative_scene_row() {
-        // The bug this guards: `as i32` truncates towards zero, so a click in
-        // the letterbox would land on row 0 and read as a hit on the top edge.
+        // `as i32` alone truncates towards zero, which would put a click in
+        // the letterbox on row 0 and read as a hit on the top edge.
         let v = wide();
         let p = v.to_scene((v.origin.0 + 10.0, v.origin.1 - 10.0));
         assert!(p.y < 0, "landed on row {}", p.y);
@@ -336,9 +322,9 @@ mod tests {
 
     #[test]
     fn corners_are_reachable_at_the_scale_a_big_scene_gets() {
-        // The reported bug, as a test: on a cluster-sized scene fitted to a
-        // window, a click within a handle's worth of screen points of a corner
-        // has to read as that corner and not as the body.
+        // On a cluster-sized scene fitted to a window, a click within a
+        // handle's worth of screen points of a corner has to read as that
+        // corner and not as the body.
         let v = View::fit((2400, 900), (0.0, 0.0), (1200.0, 700.0));
         let r = Rect::new(230, 410, 1500, 300);
         let corner = v.to_screen(at(r.left(), r.top()));
@@ -351,8 +337,6 @@ mod tests {
             );
         }
     }
-
-    // --- the camera ---
 
     const SCENE: (u32, u32) = (800, 480);
     const MIN: (f32, f32) = (100.0, 40.0);

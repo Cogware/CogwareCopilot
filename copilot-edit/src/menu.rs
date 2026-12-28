@@ -16,8 +16,22 @@ pub(crate) enum Command {
     Redo,
     /// Show the selected widget's properties.
     Properties,
-    /// Copy the selected widgets.
-    Duplicate,
+    /// Copy the selected widgets; `true` leaves each copy over its original.
+    Duplicate(bool),
+    /// Open the window that scales the selection by a percentage.
+    Scale,
+    /// Open the window that repeats the selection in a row.
+    Repeat,
+    /// Remember the primary's width and height.
+    CopySize,
+    /// Give the selection the size last remembered.
+    PasteSize,
+    /// Put the selection on the clipboard, and with `true` delete it.
+    Copy(bool),
+    /// Add the clipboard's widgets to the scene.
+    Paste,
+    /// Put the selection into this display's scene in the other modes.
+    ToModes,
     /// Remove the selected widgets.
     Delete,
     /// Draw the selection one step nearer the front.
@@ -37,30 +51,43 @@ pub(crate) enum Command {
     /// Add the named scene-format widget.
     Add(&'static str),
     /// Position or size the selection inside its parent.
-    Arrange(place::Placement),
+    Arrange(place::Placement, crate::arrange::Within),
+    /// Make the gaps between the selected widgets equal; `true` is down.
+    Distribute(bool),
+    /// Give the selection the primary's width, or with `true` its height.
+    MatchSize(bool),
 }
 
-/// Widget types that can be created without external assets or a rig menu.
-pub(crate) const KINDS: &[&str] = &[
-    "panel",
-    "pager",
-    "roundrect",
-    "frame",
-    "gradient",
-    "grid",
-    "label",
-    "sevenseg",
-    "bar",
-    "segbar",
-    "led",
-    "arc",
-    "needle",
-    "scale",
-    "ruler",
-    "line",
-    "chart",
-    "polygon",
+/// The Add menu: each group's title and the widget types under it. Only
+/// types that need no external asset and no rig menu are offered.
+pub(crate) const GROUPS: &[(&str, &[&str])] = &[
+    (
+        "Layout",
+        &[
+            "panel",
+            "roundrect",
+            "frame",
+            "gradient",
+            "grid",
+            "metal",
+            "pager",
+        ],
+    ),
+    ("Text", &["label", "sevenseg", "odometer", "fps"]),
+    (
+        "Gauges",
+        &[
+            "bar", "segbar", "sweep", "arc", "needle", "scale", "ruler", "bezel", "dial", "chart",
+        ],
+    ),
+    ("Lamps and shapes", &["led", "line", "polygon"]),
 ];
+
+/// Every widget type the Add menu offers, phone presets apart.
+#[cfg(test)]
+pub(crate) fn kinds() -> impl Iterator<Item = &'static str> {
+    GROUPS.iter().flat_map(|(_, kinds)| kinds.iter().copied())
+}
 
 impl App {
     pub(crate) fn run(&mut self, command: Command) {
@@ -81,7 +108,15 @@ impl App {
             Command::Undo => self.undo(),
             Command::Redo => self.redo(),
             Command::Properties => self.pane = Pane::Props,
-            Command::Duplicate => self.duplicate_selected(),
+            Command::Duplicate(in_place) => self.duplicate_selected(in_place),
+            Command::Scale => self.tools.scale_window = Some(100),
+            Command::Repeat => self.open_repeat(),
+            Command::CopySize => self.copy_size(),
+            Command::PasteSize => self.paste_size(),
+            Command::Copy(false) => drop(self.copy_selected()),
+            Command::Copy(true) => self.cut_selected(),
+            Command::Paste => self.paste(),
+            Command::ToModes => self.send_to_modes(),
             Command::Delete => self.delete_selected(),
             Command::Raise => self.reorder_selected(1),
             Command::Lower => self.reorder_selected(-1),
@@ -91,7 +126,9 @@ impl App {
             Command::Deselect => self.select(None),
             Command::SelectAll => self.select_all(),
             Command::Add(kind) => self.add_child(kind),
-            Command::Arrange(how) => self.arrange(how),
+            Command::Arrange(how, within) => self.arrange_within(how, within),
+            Command::Distribute(vertical) => self.distribute(vertical),
+            Command::MatchSize(height) => self.match_size(height),
         }
     }
 
@@ -99,7 +136,7 @@ impl App {
         if item(
             ui,
             true,
-            "New scene...",
+            "New scene…",
             "Ctrl+N",
             "Choose a display size and start a scene.",
         ) {
@@ -108,7 +145,16 @@ impl App {
         if item(
             ui,
             true,
-            "Open scene or rig...",
+            "New cluster…",
+            "",
+            "Name the displays and drive modes and start a whole cluster.",
+        ) {
+            self.new_rig = Some(crate::newrig::NewRig::default());
+        }
+        if item(
+            ui,
+            true,
+            "Open scene or rig…",
             "Ctrl+O",
             "Open a scene or all displays in a rig.",
         ) {
@@ -140,9 +186,9 @@ impl App {
             ui,
             valid,
             if self.rig.is_some() {
-                "Export scene copy..."
+                "Export scene copy…"
             } else {
-                "Save scene as..."
+                "Save scene as…"
             },
             "Ctrl+Shift+S",
             "Save to another file. In a rig, export a copy without changing which file the rig uses.",
@@ -159,23 +205,10 @@ impl App {
             self.save_all();
         }
         ui.separator();
-        if item(ui, true, "Connections...", "", CONNECTIONS_HINT) {
-            self.monitor.open();
-        }
-        if item(
-            ui,
-            true,
-            "Upload to display...",
-            "",
-            "Choose a connection and send the scene or rig definition to a display.",
-        ) {
-            self.open_upload();
-        }
-        ui.separator();
         if item(
             ui,
             valid,
-            "Resize scene...",
+            "Resize scene…",
             "",
             "Scale widget positions, sizes and text to a new resolution. Undo is available.",
         ) {
@@ -184,7 +217,7 @@ impl App {
         if item(
             ui,
             valid,
-            "Format scene source...",
+            "Format scene source…",
             "",
             "Confirm before removing comments and reformatting. Undo restores the original.",
         ) {
@@ -255,10 +288,52 @@ fn selection_items(ui: &mut egui::Ui, has: bool) -> Option<Command> {
             Command::Properties,
         ),
         (
+            "Cut",
+            "Ctrl+X",
+            "Copy the selected widgets and remove them.",
+            Command::Copy(true),
+        ),
+        (
+            "Copy",
+            "Ctrl+C",
+            "Copy the selected widgets, to paste here or in another scene.",
+            Command::Copy(false),
+        ),
+        (
+            "Copy to other modes",
+            "",
+            "Put these widgets into this display's scene in every other drive mode, replacing the ones of the same name. Written to those files at once.",
+            Command::ToModes,
+        ),
+        (
             "Duplicate",
             "Ctrl+D",
-            "Make a copy of the selected widgets.",
-            Command::Duplicate,
+            "Copy the selected widgets a step down and to the right, and select the copies.",
+            Command::Duplicate(false),
+        ),
+        (
+            "Duplicate in place",
+            "Ctrl+Shift+D",
+            "Copy the selected widgets exactly over themselves: the start of an underline or a backing the same size.",
+            Command::Duplicate(true),
+        ),
+        (
+            "Repeat…",
+            "",
+            "Copies in a row or column, a fixed step apart, counting up if they are numbers.",
+            Command::Repeat,
+        ),
+        (
+            "Copy size",
+            "Ctrl+Alt+C",
+            "Remember this widget's width and height.",
+            Command::CopySize,
+        ),
+        (
+            "Paste size",
+            "Ctrl+Alt+V",
+            "Give the selected widgets the width and height last copied, where they stand.",
+            Command::PasteSize,
         ),
         (
             "Delete",
@@ -311,6 +386,15 @@ fn selection_items(ui: &mut egui::Ui, has: bool) -> Option<Command> {
     if item(
         ui,
         true,
+        "Paste",
+        "Ctrl+V",
+        "Add the copied widgets where they were in the scene they came from.",
+    ) {
+        command = Some(Command::Paste);
+    }
+    if item(
+        ui,
+        true,
         "Select all siblings",
         "Ctrl+A",
         "Select widgets sharing this parent, or top-level widgets if none is selected.",
@@ -321,17 +405,20 @@ fn selection_items(ui: &mut egui::Ui, has: bool) -> Option<Command> {
 }
 
 pub(crate) fn add_menu(ui: &mut egui::Ui) -> Option<Command> {
-    ui.weak("Added inside the selected widget, or the scene's root.");
     let mut command = None;
-    for (title, kinds) in [
-        ("Layout and backgrounds", &KINDS[..6]),
-        ("Text and readouts", &KINDS[6..8]),
-        ("Gauges and indicators", &KINDS[8..15]),
-        ("Lines, charts and shapes", &KINDS[15..]),
-    ] {
-        ui.separator();
-        ui.strong(title);
-        for kind in kinds {
+    let ready: (&str, &[&str]) = ("Ready-made", crate::starter::ready::KINDS);
+    let phone: (&str, &[&str]) = ("Phone", crate::starter::phone::KINDS);
+    for (index, (title, kinds)) in [&ready]
+        .into_iter()
+        .chain(GROUPS)
+        .chain([&phone])
+        .enumerate()
+    {
+        if index > 0 {
+            ui.separator();
+        }
+        ui.weak(*title);
+        for kind in kinds.iter() {
             if item(
                 ui,
                 true,
@@ -346,42 +433,22 @@ pub(crate) fn add_menu(ui: &mut egui::Ui) -> Option<Command> {
     command
 }
 
-pub(crate) fn arrange_menu(ui: &mut egui::Ui) -> Option<Command> {
-    ui.weak("Position and size within the parent widget.");
-    let mut command = None;
-    for (label, placement) in [
-        ("Centre horizontally", place::Placement::CenterX),
-        ("Centre vertically", place::Placement::CenterY),
-        ("Align left", place::Placement::Left),
-        ("Align right", place::Placement::Right),
-        ("Align top", place::Placement::Top),
-        ("Align bottom", place::Placement::Bottom),
-        ("Match parent width", place::Placement::FillX),
-        ("Match parent height", place::Placement::FillY),
-    ] {
-        if item(
-            ui,
-            true,
-            label,
-            "",
-            "Apply to the selected widgets relative to their parent.",
-        ) {
-            command = Some(Command::Arrange(placement));
-        }
-    }
-    command
-}
-
-pub(crate) fn context_menu(ui: &mut egui::Ui, selected: Option<&str>) -> Option<Command> {
+pub(crate) fn context_menu(
+    ui: &mut egui::Ui,
+    selected: Option<&str>,
+    several: bool,
+) -> Option<Command> {
     ui.strong(selected.unwrap_or("Scene canvas"));
     ui.separator();
     let mut command = selection_items(ui, selected.is_some());
     ui.separator();
-    ui.menu_button("Add widget", |ui| command = command.or(add_menu(ui)));
+    ui.menu_button("Add", |ui| command = command.or(add_menu(ui)));
     ui.add_enabled_ui(selected.is_some(), |ui| {
-        ui.menu_button("Arrange", |ui| command = command.or(arrange_menu(ui)))
-            .response
-            .on_disabled_hover_text("Select a widget first.");
+        ui.menu_button("Arrange", |ui| {
+            command = command.or(crate::arrange::arrange_menu(ui, several));
+        })
+        .response
+        .on_disabled_hover_text("Select a widget first.");
     });
     if command.is_some() {
         ui.close_menu();

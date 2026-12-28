@@ -11,42 +11,47 @@ use copilot::scene::Step;
 use copilot::widget::NodeId;
 
 use crate::canvas::Gesture;
-use crate::{App, alloc_array, rect_text, rescale, starter_widget};
+use crate::outliner::typeface::{Before, rescaled};
+use crate::{App, rect_text, rescale};
 
 impl App {
-    /// Rescale the whole document to `w` by `h`.
-    ///
-    /// Checkpointed like any other edit, so a resolution change taken by
-    /// mistake is one undo away rather than a reason to reach for the file's
-    /// last saved copy.
+    /// Rescale the whole document to `w` by `h`, as one undo step.
     pub(crate) fn apply_rescale(&mut self, w: u32, h: u32) {
         let from = self.preview.scene_size();
         if from == (w, h) {
-            self.status = "already that size".into();
+            self.status = "Already that size".into();
             return;
         }
         let Some(tree) = self.preview.tree.as_ref() else {
-            self.status = "nothing to rescale: the scene does not build".into();
+            self.status = "Nothing to rescale: the scene does not build".into();
             return;
         };
         let Some(out) = rescale::rescale(&self.text, tree, from, (w, h)) else {
-            self.status = "could not rescale: a rect is not four numbers".into();
+            self.status = "Could not rescale: a rect is not four numbers".into();
             return;
         };
+        let before = Before {
+            text: &self.text,
+            tree,
+            files: &self.preview.font_files,
+        };
+        let by = ((w, from.0), (h, from.1));
+        let recut = self
+            .fonts_dir()
+            .and_then(|dir| rescaled(&before, &out, None, by, &dir));
+        let (out, kept) = recut.unwrap_or((out, 0));
         self.checkpoint();
         self.text = out;
         self.dirty = true;
         self.reload();
-        self.status = format!("rescaled {}x{} to {w}x{h}", from.0, from.1);
+        self.status = format!("Rescaled {}x{} to {w}x{h}", from.0, from.1);
+        if kept > 0 {
+            self.status += &format!(". {kept} labels are too large to cut and kept their atlas");
+        }
     }
 
     /// Set one field of widget `id` in the *text*, adding it if the author
     /// never wrote it. `g` is the gesture the edit belongs to, for undo.
-    ///
-    /// Splicing bytes rather than rewriting the document is the whole point:
-    /// every comment, every blank line and the author's key order survive an
-    /// edit untouched. A round trip through the value tree would lose all
-    /// three, and the file people hand-edit would slowly stop being theirs.
     pub(crate) fn set_field_of(
         &mut self,
         id: NodeId,
@@ -59,10 +64,40 @@ impl App {
         };
         self.begin_edit(g);
         let Some(out) = copilot::scene::edit::set(&self.text, &path, field, value) else {
-            self.status = format!("could not write `{field}` to that widget");
+            self.status = format!("Could not write `{field}` to that widget");
             return;
         };
         self.text = out;
+        self.dirty = true;
+        self.reload();
+    }
+
+    /// Set several fields of widget `id` as one edit and one undo step. A
+    /// value of `None` takes that field off.
+    pub(crate) fn set_fields_of(
+        &mut self,
+        id: NodeId,
+        g: Option<Gesture>,
+        fields: &[(&str, Option<String>)],
+    ) {
+        let Some(path) = self.node_path(id) else {
+            return;
+        };
+        let mut text = self.text.clone();
+        for (field, value) in fields {
+            let next = match value {
+                Some(value) => copilot::scene::edit::set(&text, &path, field, value),
+                // A field that is not there has already been taken off.
+                None => copilot::scene::unset(&text, &path, field).or(Some(text.clone())),
+            };
+            let Some(next) = next else {
+                self.status = format!("Could not write `{field}` to that widget");
+                return;
+            };
+            text = next;
+        }
+        self.begin_edit(g);
+        self.text = text;
         self.dirty = true;
         self.reload();
     }
@@ -87,7 +122,7 @@ impl App {
     /// `antialias`, the things the whole picture takes.
     pub(crate) fn set_scene_field(&mut self, field: &str, value: &str) {
         let Some(out) = copilot::scene::set(&self.text, &[], field, value) else {
-            self.status = format!("could not write `{field}` to the scene");
+            self.status = format!("Could not write `{field}` to the scene");
             return;
         };
         self.checkpoint();
@@ -124,12 +159,10 @@ impl App {
         Some(doc_path(&self.preview.tree.as_ref()?.document_path(id)?))
     }
 
-    /// Put `text` inside `parent`'s child list, at `at`.
+    /// The text with `text` put inside `parent`'s child list at `at`.
     ///
-    /// Creates the list when the widget has never had one. A scene file omits
-    /// `children` from every leaf, which is most of the file, and refusing to
-    /// drop something into a panel until somebody types an empty array by hand
-    /// makes the editor useless for exactly the panels it should be best at.
+    /// Creates the list when the widget has never had one: a scene file omits
+    /// `children` from every leaf, which is most of the file.
     pub(crate) fn put_inside(&mut self, parent: NodeId, at: usize, text: &str) -> Option<String> {
         let path = self.node_path(parent)?;
         self.put_at(&path, at, text)
@@ -139,45 +172,32 @@ impl App {
     /// than by a node: what a move needs, since removing the moved widget
     /// renumbers the tree before the destination is written.
     fn put_at(&self, path: &[Step<'_>], at: usize, text: &str) -> Option<String> {
-        let mut kids = path.to_vec();
-        kids.push(Step::Key("children"));
-        if copilot::scene::locate(&self.text, &kids).is_some() {
-            copilot::scene::insert(&self.text, &kids, at, text)
-        } else {
-            copilot::scene::set(&self.text, path, "children", &alloc_array(text))
-        }
+        crate::clip::put_into(&self.text, path, at, text)
     }
 
     /// Move widget `id` to be child number `at` of `into`, keeping it
-    /// selected.
+    /// selected and where it was on screen.
     ///
-    /// The one operation every rearrangement is made of: Move inwards, Move
-    /// outwards and a drag in the tree all come here. The moved widget's
-    /// own source text travels intact, comments and all.
-    ///
-    /// `at` counts the destination's children as they are *before* the
-    /// move. Taking the widget out first renumbers whatever came after it
-    /// in its old list, and the destination -- the list itself, or a parent
-    /// sitting later in it -- is corrected for that here, once, rather than
-    /// by every caller.
+    /// `at` counts the destination's children as they are *before* the move;
+    /// the renumbering that taking the widget out causes is corrected here.
     pub(crate) fn move_node(&mut self, id: NodeId, into: NodeId, at: usize) -> bool {
         let Some(tree) = self.preview.tree.as_ref() else {
             return false;
         };
         let Some(src) = tree.document_path(id) else {
-            self.status = "the document root cannot be moved".into();
+            self.status = "The document root cannot be moved".into();
             return false;
         };
         let Some((si, list)) = src.split_last() else {
-            self.status = "the document root cannot be moved".into();
+            self.status = "The document root cannot be moved".into();
             return false;
         };
         if id == into || crate::is_inside(tree, into, id) {
-            self.status = "a widget cannot be moved into itself".into();
+            self.status = "A widget cannot be moved into itself".into();
             return false;
         }
         let Some(mut dst) = tree.document_path(into) else {
-            self.status = "nothing can sit beside the document root".into();
+            self.status = "Nothing can sit beside the document root".into();
             return false;
         };
         let mut at = at;
@@ -212,7 +232,7 @@ impl App {
 
         let elem = doc_path(&src);
         let Some(span) = copilot::scene::locate(&self.text, &elem) else {
-            self.status = "could not find that widget in the text".into();
+            self.status = "Could not find that widget in the text".into();
             return false;
         };
         let Some(moved) = self.text.get(span.start..span.end).map(str::to_owned) else {
@@ -225,7 +245,7 @@ impl App {
             Some(rect) => match copilot::scene::set(&moved, &[], "rect", &rect) {
                 Some(text) => text,
                 None => {
-                    self.status = "could not keep that widget where it was".into();
+                    self.status = "Could not keep that widget where it was".into();
                     return false;
                 }
             },
@@ -233,13 +253,13 @@ impl App {
         };
         self.checkpoint();
         let Some(without) = copilot::scene::remove(&self.text, &elem) else {
-            self.status = "could not move that widget".into();
+            self.status = "Could not move that widget".into();
             return false;
         };
-        let kept = core::mem::replace(&mut self.text, without);
+        let kept = std::mem::replace(&mut self.text, without);
         let Some(text) = self.put_at(&doc_path(&dst), at, &moved) else {
             self.text = kept;
-            self.status = "could not move that widget there".into();
+            self.status = "Could not move that widget there".into();
             return false;
         };
         self.text = text;
@@ -256,13 +276,11 @@ impl App {
 
     /// Move the selection into the sibling above it, or out beside its parent.
     ///
-    /// The pair a tree needs to be rearranged from the keyboard. With Raise
-    /// and Lower moving a widget within its parent, these two reach every
-    /// position in the document; a drag in the tree reaches them all in one
-    /// go.
+    /// With Raise and Lower these reach every position in the document from
+    /// the keyboard.
     pub(crate) fn reparent(&mut self, inwards: bool) {
         let Some(id) = self.selected else {
-            self.status = "select a widget first".into();
+            self.status = "Select a widget first".into();
             return;
         };
         let Some(tree) = self.preview.tree.as_ref() else {
@@ -277,7 +295,7 @@ impl App {
                 .and_then(|i| i.checked_sub(1))
                 .and_then(|i| tree.get(parent)?.children.get(i).copied())
             else {
-                self.status = "nothing above it to go into".into();
+                self.status = "Nothing above it to go into".into();
                 return;
             };
             let count = tree.get(prev).map_or(0, |n| n.children.len());
@@ -291,7 +309,7 @@ impl App {
                 .and_then(|n| n.parent)
                 .filter(|&g| g != copilot::widget::ROOT)
             else {
-                self.status = "already at the top level".into();
+                self.status = "Already at the top level".into();
                 return;
             };
             let after = tree.index_in_parent(parent).map_or(0, |i| i + 1);
@@ -307,14 +325,11 @@ impl App {
         }
     }
 
-    /// Move the selection `by` places within its parent's child list.
-    ///
-    /// Which is to say: change what it is drawn on top of. The list is draw
-    /// order, so this is the only way to put a curve behind the bars that sit
-    /// on it without retyping both.
+    /// Move the selection `by` places within its parent's child list, which
+    /// is draw order: later children are drawn on top.
     pub(crate) fn reorder_selected(&mut self, by: isize) {
         let Some((slot, idx)) = self.selected_slot() else {
-            self.status = "select a widget first".into();
+            self.status = "Select a widget first".into();
             return;
         };
         let count = self
@@ -327,7 +342,7 @@ impl App {
             })
             .unwrap_or(0);
         if count == 0 {
-            self.status = "nothing to reorder".into();
+            self.status = "Nothing to reorder".into();
             return;
         }
         let want = (idx as isize + by).clamp(0, count as isize - 1) as usize;
@@ -343,20 +358,19 @@ impl App {
         let mut elem = slot.clone();
         elem.push(Step::Index(idx));
         let Some(span) = copilot::scene::locate(&self.text, &elem) else {
-            self.status = "could not find that widget in the text".into();
+            self.status = "Could not find that widget in the text".into();
             return;
         };
         let Some(moved) = self.text.get(span.start..span.end).map(str::to_owned) else {
-            self.status = "could not read that widget from the text".into();
+            self.status = "Could not read that widget from the text".into();
             return;
         };
         self.checkpoint();
         // Removed before inserted, so the destination index is counted in the
-        // list the element is no longer in. Doing it the other way round moves
-        // a widget one place short of where it was asked to go, every time it
-        // travels forwards.
+        // list without the element; the other order lands a widget travelling
+        // forwards one place short.
         let Some(without) = copilot::scene::remove(&self.text, &elem) else {
-            self.status = "could not move that widget".into();
+            self.status = "Could not move that widget".into();
             return;
         };
         match copilot::scene::insert(&without, &slot, want, &moved) {
@@ -365,51 +379,13 @@ impl App {
                 self.selected = None;
                 self.dirty = true;
                 self.reload();
-                self.status = format!("moved to {} of {count}", want + 1);
+                self.status = format!("Moved to {} of {count}", want + 1);
             }
-            None => self.status = "could not move that widget".into(),
+            None => self.status = "Could not move that widget".into(),
         }
     }
 
-    /// Append a new widget inside the selection, or inside the document root
-    /// when nothing is selected.
-    ///
-    /// The root is the fallback because it is the one widget a click on the
-    /// preview cannot select -- a click there means "nothing" -- and a scene
-    /// with nothing selected is exactly the state a new widget is wanted in.
-    pub(crate) fn add_child(&mut self, kind: &str) {
-        let Some(into) = self.selected.or_else(|| self.doc_root()) else {
-            self.status = "nothing to add to: the scene does not build".into();
-            return;
-        };
-        let count = self
-            .preview
-            .tree
-            .as_ref()
-            .and_then(|t| t.get(into))
-            .map(|n| n.children.len())
-            .unwrap_or(0);
-        self.checkpoint();
-        match self.put_inside(into, count, &starter_widget(kind)) {
-            Some(t) => {
-                self.text = t;
-                self.dirty = true;
-                self.reload();
-                // Selected so the properties pane shows it and the next key
-                // or drag acts on it: the thing just added is the thing about
-                // to be edited.
-                let added = self
-                    .preview
-                    .tree
-                    .as_ref()
-                    .and_then(|t| t.get(into)?.children.last().copied());
-                self.select(added);
-                self.status = format!("added a {kind}");
-            }
-            None => self.status = "could not add there".into(),
-        }
-    }
-
+    /// Save to the document's path, asking for one if it has none.
     pub(crate) fn save(&mut self) {
         let Some(p) = self.path.clone() else {
             self.save_as();
@@ -418,7 +394,9 @@ impl App {
         self.write_scene(&p);
     }
 
-    /// Only change the document's destination after the write succeeds.
+    /// Write the scene to `p`, returning whether it was written.
+    ///
+    /// The document's path changes only once the write has succeeded.
     pub(crate) fn write_scene(&mut self, p: &std::path::Path) -> bool {
         // Refuse to write a file that will not load. An editor that saves
         // broken text has destroyed the only good copy.
@@ -440,6 +418,8 @@ impl App {
         }
     }
 
+    /// Ask where to save. With a rig open this exports a copy, because the
+    /// rig names its scenes by file.
     pub(crate) fn save_as(&mut self) {
         if let Some(p) = rfd::FileDialog::new()
             .set_file_name(
@@ -458,7 +438,7 @@ impl App {
                 self.write_scene(&p);
             }
         } else {
-            self.status = "Save cancelled. Your changes are still open.".into();
+            self.status = "Not saved.".into();
         }
     }
 
@@ -473,9 +453,9 @@ impl App {
                 self.text = copilot::scene::to_string(&v);
                 self.dirty = true;
                 self.reload();
-                self.status = "reformatted (comments were dropped)".into();
+                self.status = "Reformatted (comments were dropped)".into();
             }
-            Err(e) => self.status = format!("cannot reformat: {e:?}"),
+            Err(e) => self.status = format!("Cannot reformat: {e:?}"),
         }
     }
 }

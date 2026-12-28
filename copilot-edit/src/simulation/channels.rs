@@ -8,9 +8,13 @@ use super::Provenance;
 use super::state::State;
 use cogware_can::Gauge;
 
+/// How one catalogue gauge gets its simulated value.
 pub(super) enum Channel {
+    /// Read from the engine state.
     Modelled(fn(&State) -> f64),
+    /// A fixed demo value.
     Nominal(f64),
+    /// Never simulated.
     Excluded,
 }
 
@@ -32,6 +36,8 @@ impl Channel {
     }
 }
 
+/// The policy for `gauge`. Exhaustive, so a gauge added to the catalogue
+/// fails to build until it is given one.
 pub(super) fn channel(gauge: Gauge) -> Channel {
     use Channel::{Excluded, Modelled as M, Nominal as N};
     use Gauge::*;
@@ -117,6 +123,9 @@ pub(super) fn channel(gauge: Gauge) -> Channel {
         FuelVolume => M(|s| s.fuel_litres),
         Odometer => M(|s| 12400.0 + s.trip),
         TripDist => M(|s| s.trip),
+        // A second trip that was already running, so the two read apart.
+        TripB => M(|s| 86.4 + s.trip),
+        EcuTrip => M(|s| s.trip),
         GpsSpeed => M(|s| s.gps_speed),
         KnockLevel => M(|s| s.knock()),
         Knock1 => M(|s| s.knock() * 0.96),

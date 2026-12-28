@@ -3,84 +3,52 @@
 
 use crate::{App, Pane};
 
+/// How fast the wheel zooms: the exponent applied per point scrolled.
+const WHEEL_ZOOM_RATE: f32 = 0.004;
+
 impl App {
+    /// A notice above the canvas when the preview is not what the source
+    /// says, and nothing otherwise.
     pub(super) fn canvas_header(&mut self, ui: &mut egui::Ui) {
+        let Some(error) = self.preview.error.clone() else {
+            return;
+        };
         ui.horizontal_wrapped(|ui| {
-            if let Some(rig) = &self.rig {
-                let display = rig.display();
-                ui.strong(format!("Editing {} · node 0x{:02X}", display.name, display.node));
+            let warning = if self.preview.tree.is_some() {
+                "Source error: showing the last valid scene"
             } else {
-                ui.strong("Preview");
-            }
-            if self.preview.tree.is_some() {
-                let (w, h) = self.preview.scene_size();
-                ui.weak(format!("{w} × {h} px"));
-            }
-            ui.menu_button("Canvas help", |ui| {
-                ui.set_max_width(290.0);
-                ui.label("Click a widget to select it; drag it to move. Drag an edge or corner to resize.");
-                ui.label("Shift-click or Ctrl-click adds or removes a selection. Drag empty space to select a group.");
-                ui.separator();
-                ui.label("Scroll to zoom at the pointer. Middle-drag anywhere in the preview to pan. Fit view resets both.");
-                ui.label("Hold Ctrl while dragging to temporarily ignore snapping. Right-click for widget commands.");
-                if self.rig.is_some() {
-                    ui.label("Click another display to edit it.");
-                }
-            });
-            if !self.preview.missing.is_empty() {
-                ui.colored_label(egui::Color32::YELLOW, format!("{} missing assets", self.preview.missing.len()))
-                    .on_hover_text(self.preview.missing.join("\n"));
+                "Source error"
+            };
+            ui.colored_label(egui::Color32::YELLOW, warning)
+                .on_hover_text(error);
+            if ui.button("Show source").clicked() {
+                self.pane = Pane::Source;
             }
         });
-        // A fixed-height readout keeps changing coordinates and long names
-        // from wrapping the canvas into a different position during a drag.
-        let mut selection = self
-            .selection_label()
-            .unwrap_or_else(|| "No widget selected".into());
+        ui.separator();
+    }
+
+    /// The selection's name, place and size, for the status bar.
+    pub(crate) fn selection_readout(&self) -> Option<String> {
+        let mut text = self.selection_label()?;
         if let Some(rect) = self
             .selected
             .and_then(|id| self.preview.tree.as_ref()?.get(id).map(|n| n.rect))
         {
-            if !self.extra.is_empty() {
-                selection.push_str(" · primary:");
-            }
-            selection.push_str(&format!(
-                " · x {} · y {} · {} × {} px",
+            text.push_str(&format!(
+                "   X {}  Y {}   {} × {}",
                 rect.left(),
                 rect.top(),
                 rect.size.w,
                 rect.size.h
             ));
         }
-        ui.add(egui::Label::new(&selection).truncate())
-            .on_hover_text(format!("{selection}\nPosition is relative to the parent. Drag to move; drag an edge or corner to resize."));
-        if let Some(error) = self.preview.error.clone() {
-            ui.horizontal_wrapped(|ui| {
-                let warning = if self.preview.tree.is_some() {
-                    "Preview out of date — showing the last valid scene. Canvas editing is paused."
-                } else {
-                    "Preview unavailable — fix the scene source to continue."
-                };
-                ui.colored_label(egui::Color32::YELLOW, warning)
-                    .on_hover_text(error);
-                if ui.button("Show source").clicked() {
-                    self.pane = Pane::Source;
-                }
-            });
-        } else if self
-            .doc_root()
-            .and_then(|id| self.preview.tree.as_ref()?.get(id))
-            .is_some_and(|node| {
-                matches!(node.kind, copilot::widget::Kind::Panel { .. }) && node.children.is_empty()
-            })
-        {
-            ui.weak("Empty scene — choose Add widget to begin, then drag it into place.");
-        }
-        ui.separator();
+        Some(text)
     }
 
+    /// The message shown in place of a preview that has never been drawn.
     pub(super) fn canvas_empty(&self, ui: &egui::Ui, area: egui::Rect) {
-        let text = "No preview yet\nOpen a scene or correct its source to see it here.";
+        let text = "No preview";
         let galley = ui.painter().layout(
             text.into(),
             egui::FontId::proportional(15.0),
@@ -94,6 +62,7 @@ impl App {
         );
     }
 
+    /// Wheel zoom and middle-button pan. Returns whether a pan is under way.
     pub(super) fn canvas_navigation(
         &mut self,
         ui: &egui::Ui,
@@ -101,7 +70,7 @@ impl App {
         extent: (u32, u32),
         scale: f32,
     ) -> bool {
-        if self.curve.is_some() || !ui.is_enabled() {
+        if !ui.is_enabled() {
             return false;
         }
         let ctx = ui.ctx();
@@ -113,7 +82,7 @@ impl App {
             if wheel.abs() > 0.01 {
                 self.camera.zoom_at(
                     (pos.x, pos.y),
-                    (wheel * 0.004).exp(),
+                    (wheel * WHEEL_ZOOM_RATE).exp(),
                     extent,
                     (area.min.x, area.min.y),
                     (area.width(), area.height()),

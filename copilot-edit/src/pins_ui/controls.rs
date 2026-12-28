@@ -11,7 +11,7 @@ pub(super) fn pin_list(ui: &mut egui::Ui, d: &PinsDialog, pins: &Pins, nav: &mut
     ui.strong("Logical pins");
     egui::ScrollArea::vertical()
         .id_salt("pin-list")
-        .max_height(180.0)
+        .max_height(480.0)
         .show(ui, |ui| {
             for pin in 1..=pins.count() {
                 ui.push_id(("pin-row", d.display, pin), |ui| {
@@ -44,7 +44,7 @@ pub(super) fn pin_list(ui: &mut egui::Ui, d: &PinsDialog, pins: &Pins, nav: &mut
 pub(super) fn pin_detail(ui: &mut egui::Ui, d: &mut PinsDialog, pins: &Pins) {
     let Some(draft) = d.editing.as_mut() else {
         ui.strong("Pin settings");
-        ui.label("Select a logical pin to map an indicator, value threshold or button action.");
+        ui.weak("Select a pin.");
         return;
     };
     ui.push_id(("pin-detail", d.display, draft.pin), |ui| {
@@ -162,7 +162,7 @@ pub(super) fn pin_detail(ui: &mut egui::Ui, d: &mut PinsDialog, pins: &Pins) {
         let dirty = d.baseline.as_ref().is_none_or(|baseline| !draft.same_mapping(baseline));
         if let Some(reason) = reason { ui.colored_label(ui.visuals().warn_fg_color, reason); }
         ui.horizontal_wrapped(|ui| {
-            if ui.add_enabled(reason.is_none() && dirty, egui::Button::new("Review & save mapping…"))
+            if ui.add_enabled(reason.is_none() && dirty, egui::Button::new("Save mapping…"))
                 .on_disabled_hover_text(reason.unwrap_or("No mapping changes to save."))
                 .clicked() {
                 d.pending = Some(Pending::Save(Act::Write(Box::new(draft.clone()))));

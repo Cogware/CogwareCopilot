@@ -1,53 +1,104 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Pushing from a terminal, with no window.
 //!
-//! The same code the window drives, so what is tested here is what a person
-//! gets when they press Send. It exists because a link is worth testing in a
-//! script -- over and over, from a machine with no screen -- and because an
-//! editor that can also be a command is an editor that fits a build.
+//! The same code the window drives, so a link can be tested from a script on
+//! a machine with no screen and what passes there is what Send does.
 
 use std::path::Path;
+use std::time::{Duration, Instant};
+
+use cogware_can::wire;
 
 use super::watch::{self, Reading, Watch};
-use super::{Push, State, Transport, bluetooth::Bluetooth, wifi::Wifi};
+use super::{Transport, bluetooth::Bluetooth, wifi::Wifi};
+
+mod push;
+use crate::datalog::Log;
+pub use push::run;
+
+/// How often readings go to the car while driving: 50 a second, as the window sends.
+const FEED_EVERY: Duration = Duration::from_millis(20);
+
+/// How often the link is read while only watching.
+const WATCH_EVERY: Duration = Duration::from_millis(100);
+
+/// Sets of readings between progress lines: one a second at [`FEED_EVERY`].
+const SAY_EVERY: u32 = 25;
+
+/// Seconds for each leg of the up-and-down `--sweep`.
+const SWEEP_LEG_S: f32 = 2.0;
+
+/// Whether the test feeds send gauge `id`: what the simulated car drives, and
+/// the speed over ground, which a speedometer is as likely to read as the
+/// wheel speed. Distances are not fed: a display counts its own from speed.
+fn feeds(id: u16) -> bool {
+    id == cogware_can::GPS_SPEED.id
+        || cogware_can::drive::DRIVEN
+            .iter()
+            .any(|(driven, _)| *driven == id)
+}
+
+/// The argument following `flag`, if the command line has both.
+fn after<'a>(args: &'a [String], flag: &str) -> Option<&'a str> {
+    let at = args.iter().position(|a| a == flag)?;
+    args.get(at + 1).map(String::as_str)
+}
 
 /// Open whichever link the command line names.
-fn open(args: &[String]) -> Result<Box<dyn Transport>, String> {
-    let after = |flag: &str| {
-        args.iter()
-            .position(|a| a == flag)
-            .and_then(|i| args.get(i + 1))
-            .map(String::as_str)
-    };
-    match after("--link").unwrap_or("bluetooth") {
+/// A link that is closed when the command is done with it, however it ends.
+///
+/// A command returns straight into the end of the process, and a link left
+/// to its own thread to let go would still be connected when the next
+/// command went looking for the car.
+struct Link(Box<dyn Transport>);
+
+impl std::ops::Deref for Link {
+    type Target = dyn Transport;
+
+    fn deref(&self) -> &Self::Target {
+        self.0.as_ref()
+    }
+}
+
+impl std::ops::DerefMut for Link {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        self.0.as_mut()
+    }
+}
+
+impl Drop for Link {
+    fn drop(&mut self) {
+        self.0.close();
+    }
+}
+
+fn open(args: &[String]) -> Result<Link, String> {
+    match after(args, "--link").unwrap_or("bluetooth") {
         "bluetooth" | "ble" => {
             println!("looking for the car over Bluetooth…");
-            Ok(Box::new(Bluetooth::connect().map_err(|e| e.to_string())?))
+            Ok(Link(Box::new(
+                Bluetooth::connect().map_err(|e| e.to_string())?,
+            )))
         }
         "wifi" | "net" | "lan" => {
-            let addr = after("--addr").unwrap_or(super::wifi::DEFAULT_ADDR);
-            Ok(Box::new(Wifi::connect(addr).map_err(|e| e.to_string())?))
+            let addr = after(args, "--addr").unwrap_or(super::wifi::DEFAULT_ADDR);
+            Ok(Link(Box::new(
+                Wifi::connect(addr).map_err(|e| e.to_string())?,
+            )))
         }
         other => Err(format!("--link does not know {other}")),
     }
 }
 
-/// Read a log and say what it holds, without going near the car.
-///
-/// What a log is worth is which of its columns this build can place, and
-/// that is worth knowing before driving a dash with it rather than after
-/// wondering why three needles never moved.
+/// Read a log and say which of its columns this build can place, without
+/// going near the car.
 ///
 /// ```text
 /// copilot-edit --check-log FILE
 /// ```
 pub fn check_log(args: &[String]) -> Result<(), String> {
-    let path = args
-        .iter()
-        .position(|a| a == "--check-log")
-        .and_then(|i| args.get(i + 1))
-        .ok_or("--check-log wants a file")?;
-    let log = crate::datalog::Log::read(std::path::Path::new(path))?;
+    let path = after(args, "--check-log").ok_or("--check-log wants a file")?;
+    let log = Log::read(Path::new(path))?;
     println!(
         "{}: {} rows over {:.1}s",
         log.name,
@@ -58,8 +109,8 @@ pub fn check_log(args: &[String]) -> Result<(), String> {
     if !log.skipped.is_empty() {
         println!("  no gauge for: {}", log.skipped.join(", "));
     }
-    // A sample from three points, so somebody can see the numbers are the
-    // right order of magnitude rather than trusting that they parsed.
+    // Three samples, so the numbers can be seen to be the right order of
+    // magnitude rather than trusted to have parsed.
     for at in [0.0, log.seconds() / 2.0, log.seconds() - 0.01] {
         let shown: Vec<String> = log
             .at(at)
@@ -79,34 +130,22 @@ pub fn check_log(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
-/// Print what the car says about itself until interrupted.
-///
-/// The same code the editor's window drives, so what is checked here is what
-/// somebody sees there.
+/// Print what the car says about itself for a while, optionally driving it.
 ///
 /// ```text
 /// copilot-edit --watch [--link bluetooth|wifi|lan] [--addr HOST:PORT] [--for SECONDS]
-///              [--drive] [--gauges]
+///              [--drive [--log FILE]] [--sweep] [--gauges]
 /// ```
 pub fn watch(args: &[String]) -> Result<(), String> {
-    let seconds: u64 = args
-        .iter()
-        .position(|a| a == "--for")
-        .and_then(|i| args.get(i + 1))
+    let seconds: u64 = after(args, "--for")
         .and_then(|s| s.parse().ok())
         .unwrap_or(10);
-    // Feeding on the same link the reports come back on, exactly as the
-    // window does: the car takes one connection at a time, so a second one
-    // opened to drive it would be refused by a board that is perfectly well.
+    // Fed on the link the reports come back on: the car takes one connection
+    // at a time and would refuse a second opened to drive it.
     let driving = args.iter().any(|a| a == "--drive");
-    // A log the car recorded, played instead of the modelled one.
-    let log = match args
-        .iter()
-        .position(|a| a == "--log")
-        .and_then(|i| args.get(i + 1))
-    {
+    let log = match after(args, "--log") {
         Some(path) => {
-            let log = crate::datalog::Log::read(std::path::Path::new(path))?;
+            let log = Log::read(Path::new(path))?;
             println!(
                 "{}: {} rows over {:.0}s, filling {}",
                 log.name,
@@ -117,31 +156,26 @@ pub fn watch(args: &[String]) -> Result<(), String> {
             if !log.skipped.is_empty() {
                 println!("  no gauge for: {}", log.skipped.join(", "));
             }
-            Some(log)
+            log
         }
-        // The built-in trace when nothing was named: a drive measured on a
-        // dyno rather than one worked out from scratch.
-        None => Some(crate::datalog::Log::us06()),
+        None => Log::us06(),
     };
-    // The sweep, which is what proves a needle reaches both ends of its
-    // scale. Every gauge the table knows, run end to end together.
     let sweeping = args.iter().any(|a| a == "--sweep");
+    let show_gauges = args.iter().any(|a| a == "--gauges");
     let mut swept_s = 0.0f32;
-    let mut driver = crate::drive::Driver::playback(log);
+    let mut driver = crate::drive::Driver::playback(Some(log));
     let mut link = open(args)?;
     println!("watching {}", link.describe());
 
     let mut view = Watch::new();
-    let started = std::time::Instant::now();
-    let mut fed = std::time::Instant::now();
+    let started = Instant::now();
+    let mut fed = Instant::now();
     let mut sent = 0u32;
     let mut shown = None;
     while started.elapsed().as_secs() < seconds {
-        view.step(link.as_mut()).map_err(|e| e.to_string())?;
+        view.step(&mut *link).map_err(|e| e.to_string())?;
         if let Some((status, _)) = view.latest() {
-            // Printed on change, so a car sitting still does not fill the
-            // terminal with the same line.
-            let line = format!(
+            let mut line = format!(
                 "up {}  bus {} f/s  tx {}  rx {}  host {}  crc {}  subs {}  [{}{}{}]",
                 watch::uptime(status.uptime_ms),
                 status.can_tx_rate,
@@ -154,24 +188,20 @@ pub fn watch(args: &[String]) -> Result<(), String> {
                 if status.panel_up() { "OLED " } else { "" },
                 if status.loopback() { "LOOPBACK" } else { "" },
             );
-            // Each node's own account of its drawing, relayed by the master:
-            // the numbers that used to be painted into the corners of the
-            // screens, now where somebody can act on them.
-            let mut line = line;
             for (node, h, _) in view.health() {
                 line.push_str(&format!(
                     "  {node:#04x}: {}fps {}us {}px {}r",
                     h.fps, h.compose_us, h.painted, h.rects
                 ));
             }
+            // Printed on change, so a car sitting still does not fill the
+            // terminal with the same line.
             if shown.as_deref() != Some(line.as_str()) {
                 println!("{line}");
                 shown = Some(line);
-                if args.iter().any(|a| a == "--gauges") {
-                    // Every gauge in the table, raw count first, including
-                    // the ones nothing is filling: those print the sentinel
-                    // the car actually sent and what it means, so the number
-                    // reads the same here as it does in a packet dump.
+                if show_gauges {
+                    // Unfilled gauges print the sentinel the car sent, so the
+                    // number reads the same here as in a packet dump.
                     for gauge in cogware_can::ALL_GAUGES {
                         let (raw, note) = match view.reading(gauge.id) {
                             Reading::Value(raw) => (
@@ -194,54 +224,40 @@ pub fn watch(args: &[String]) -> Result<(), String> {
             // Its own elapsed time rather than the sleep below, so a slow
             // round drives the car further instead of slowing it down.
             let step_us = fed.elapsed().as_micros() as u64;
-            fed = std::time::Instant::now();
+            fed = Instant::now();
             let readings: Vec<(u16, i32)> = if sweeping {
-                // Four seconds up and down, which is what the editor's own
-                // sweep runs at.
                 swept_s += step_us as f32 / 1_000_000.0;
-                let phase = (swept_s / 2.0) % 2.0;
+                let phase = (swept_s / SWEEP_LEG_S) % 2.0;
                 let at = if phase <= 1.0 { phase } else { 2.0 - phase };
                 cogware_can::ALL_GAUGES
                     .iter()
-                    .filter_map(|g| {
-                        // Only what a display could be showing: a sweep of
-                        // the whole table would put a hundred and forty
-                        // channels on a bus that carries twelve.
-                        cogware_can::drive::DRIVEN
-                            .iter()
-                            .any(|(id, _)| *id == g.id)
-                            .then(|| (g.id, (at * 100.0 * g.unit.scale as f32) as i32))
-                    })
+                    // Only what a display could be showing, not the whole
+                    // table: the bus carries a fraction of it.
+                    .filter(|g| feeds(g.id))
+                    .map(|g| (g.id, (at * 100.0 * g.unit.scale as f32) as i32))
                     .collect()
             } else {
                 driver.tick(step_us);
-                swept_s = driver.log_at_s;
-                // Keep the CLI's existing bus footprint: its dashboard channels
-                // and any explicitly recorded extras, now supplied by the same model.
+                // The dashboard channels and whatever the log recorded, not
+                // every channel the model can fill.
                 driver
                     .generated_readings()
                     .into_iter()
-                    .filter(|(id, _)| {
-                        cogware_can::drive::DRIVEN
-                            .iter()
-                            .any(|(driven, _)| driven == id)
-                            || driver.source_label(*id) == "Recorded"
-                    })
+                    .filter(|(id, _)| feeds(*id) || driver.source_label(*id) == "Recorded")
                     .collect()
             };
-            super::feed_readings(link.as_mut(), &readings).map_err(|e| e.to_string())?;
-            // Once a second, what is actually going down the link -- so a
-            // reading that looks wrong on the glass can be compared against
-            // what was sent rather than guessed at.
+            super::feed_readings(&mut *link, &readings).map_err(|e| e.to_string())?;
+            // Once a second, what is going down the link, to compare against
+            // a reading that looks wrong on the glass.
             sent += 1;
-            if sent % 25 == 0 {
+            if sent.is_multiple_of(SAY_EVERY) {
                 if sweeping {
                     println!("    sweeping: {} channels", readings.len());
                 } else if let Some(l) = &driver.log {
                     println!(
                         "    {}: {:.0}s in, measured {}",
                         l.name,
-                        swept_s % l.seconds().max(1.0),
+                        driver.log_at_s % l.seconds().max(1.0),
                         l.filled.join(", ")
                     );
                 } else {
@@ -249,13 +265,11 @@ pub fn watch(args: &[String]) -> Result<(), String> {
                 }
             }
         }
-        // Twenty-five a second while driving, which is what the window sends;
-        // ten otherwise, which is as often as the counters are worth reading.
-        std::thread::sleep(std::time::Duration::from_millis(if driving || sweeping {
-            40
+        std::thread::sleep(if driving || sweeping {
+            FEED_EVERY
         } else {
-            100
-        }));
+            WATCH_EVERY
+        });
     }
     if view.latest().is_none() {
         return Err("the car never said anything".into());
@@ -263,79 +277,82 @@ pub fn watch(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
-/// Run a push described by the command line, and report what happened.
+/// How long a node's console is listened to when nobody says.
+const CONSOLE_SECONDS: u32 = 5;
+
+/// Print what a node has been saying, as the car relays it.
 ///
 /// ```text
-/// copilot-edit --push FILE --node 0x02 --kind scene --slot 0 [--link bluetooth|wifi|lan]
-///              [--addr HOST:PORT]
+/// copilot-edit --console 0x01 [--seconds N] [--link bluetooth|wifi|lan]
 /// ```
-pub fn run(args: &[String]) -> Result<(), String> {
-    let after = |flag: &str| {
-        args.iter()
-            .position(|a| a == flag)
-            .and_then(|i| args.get(i + 1))
-            .map(String::as_str)
+pub fn console(args: &[String]) -> Result<(), String> {
+    let node = byte("--console", after(args, "--console").unwrap_or("0x01"))?;
+    let seconds = match after(args, "--seconds") {
+        Some(text) => number(text)?,
+        None => CONSOLE_SECONDS,
     };
-    let file = after("--push").ok_or("--push wants a file")?;
-    let node = number(after("--node").unwrap_or("0x02"))? as u8;
-    let slot = number(after("--slot").unwrap_or("0"))? as u8;
-    let kind = match after("--kind").unwrap_or("scene") {
-        "scene" => cogware_can::xfer::kind::SCENE,
-        "rig" => cogware_can::xfer::kind::RIG,
-        "firmware" => cogware_can::xfer::kind::FIRMWARE,
-        other => return Err(format!("--kind does not know {other}")),
-    };
+    let mut link = open(args)?;
 
-    let image = std::fs::read(Path::new(file)).map_err(|e| format!("{file}: {e}"))?;
-    println!(
-        "{file}: {} bytes -> node {node:#04x} kind {kind} slot {slot}",
-        image.len()
-    );
-
-    let mut link: Box<dyn Transport> = match after("--link").unwrap_or("bluetooth") {
-        "bluetooth" | "ble" => {
-            println!("looking for the car over Bluetooth…");
-            Box::new(Bluetooth::connect().map_err(|e| e.to_string())?)
-        }
-        "wifi" | "net" | "lan" => {
-            let addr = after("--addr").unwrap_or(super::wifi::DEFAULT_ADDR);
-            Box::new(Wifi::connect(addr).map_err(|e| e.to_string())?)
-        }
-        other => return Err(format!("--link does not know {other}")),
-    };
-    println!("connected to {}", link.describe());
-
-    let mut push = Push::new(node, kind, slot, image);
-    let started = std::time::Instant::now();
-    let mut shown = u8::MAX;
-    loop {
-        let now_ms = started.elapsed().as_millis() as u64;
-        match push.step(link.as_mut(), now_ms) {
-            Ok(State::Done) => {
-                println!("done in {}s", started.elapsed().as_secs());
-                return Ok(());
-            }
-            Ok(_) => {
-                if push.percent() != shown {
-                    shown = push.percent();
-                    println!("  {shown}%");
-                }
-            }
-            Err(e) => {
-                // Told to stop, so the car does not sit holding the transfer
-                // open and refusing every later one.
-                let _ = push.cancel(link.as_mut());
-                return Err(format!(
-                    "{e} (heard {} bytes, {} frames)",
-                    push.heard(),
-                    push.frames()
-                ));
-            }
-        }
-        // The car is paced by what it says it has room for, and asking again
-        // immediately only burns the link.
-        std::thread::sleep(std::time::Duration::from_millis(2));
+    // Asking has the node send again everything it still holds, so a
+    // listener that arrives late still sees how the node got here.
+    let mut frame = [0u8; wire::MAX_FRAME];
+    let n = wire::encode(wire::KIND_CONSOLE_PULL, &[node], &mut frame)
+        .ok_or("the request would not encode")?;
+    if !link.send(&frame[..n]).map_err(|e| e.to_string())? {
+        return Err("the connection is busy".into());
     }
+
+    let mut decoder = wire::Decoder::new();
+    let mut heard = Vec::new();
+    let until = Instant::now() + Duration::from_secs(u64::from(seconds));
+    while Instant::now() < until {
+        heard.clear();
+        link.poll(&mut heard).map_err(|e| e.to_string())?;
+        for &byte in &heard {
+            let Some((kind, len)) = decoder.push(byte) else {
+                continue;
+            };
+            let payload = &decoder.payload()[..len];
+            if kind == wire::KIND_CONSOLE && payload.first() == Some(&node) {
+                print!("{}", String::from_utf8_lossy(&payload[1..]));
+            }
+        }
+        std::thread::sleep(WATCH_EVERY);
+    }
+    println!();
+    Ok(())
+}
+
+/// How long the link is held open after a network is sent.
+const NETWORK_LINGER: Duration = Duration::from_millis(1500);
+
+/// Tell the car which network to join, and return once the frame has gone.
+///
+/// ```text
+/// copilot-edit --network NAME [--passphrase WORDS] [--link bluetooth|wifi|lan]
+/// ```
+pub fn network(args: &[String]) -> Result<(), String> {
+    let name = after(args, "--network").ok_or("--network wants a name")?;
+    let passphrase = after(args, "--passphrase").unwrap_or("");
+    let mut link = open(args)?;
+    super::set_network(&mut *link, name, passphrase).map_err(|e| e.to_string())?;
+    // A link hands the frame to a thread of its own, so leaving at once
+    // would close the link under a frame that had not gone yet.
+    let mut heard = Vec::new();
+    let until = Instant::now() + NETWORK_LINGER;
+    while Instant::now() < until {
+        link.poll(&mut heard).map_err(|e| e.to_string())?;
+        std::thread::sleep(WATCH_EVERY);
+    }
+    // Not acknowledged: the car says what became of it on its own console.
+    println!("sent {name} to {}", link.describe());
+    Ok(())
+}
+
+/// The value of `flag`, which has one byte on the wire: a larger number is
+/// refused, because truncated it would address a different display.
+fn byte(flag: &str, text: &str) -> Result<u8, String> {
+    u8::try_from(number(text)?).map_err(|_| format!("{flag} {text} does not fit in a byte"))
 }
 
 /// A decimal or `0x`-prefixed number.
@@ -345,4 +362,40 @@ fn number(text: &str) -> Result<u32, String> {
         None => (text, 10),
     };
     u32::from_str_radix(body, radix).map_err(|_| format!("{text} is not a number"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_feeds_drive_both_speeds_and_leave_distance_to_the_display() {
+        // The replica clusters bind the GPS speed, and a feed without it
+        // leaves their speedometers at rest.
+        assert!(feeds(cogware_can::GPS_SPEED.id));
+        assert!(feeds(cogware_can::VSS.id));
+        assert!(feeds(cogware_can::RPM.id));
+        assert!(!feeds(cogware_can::ODOMETER.id));
+        assert!(!feeds(cogware_can::TRIP_DIST.id));
+        // And the driving model does fill it, so `--drive` has a value to send.
+        let mut driver = crate::drive::Driver::playback(Some(Log::us06()));
+        driver.tick(20_000);
+        assert!(
+            driver
+                .generated_readings()
+                .iter()
+                .any(|(id, _)| *id == cogware_can::GPS_SPEED.id)
+        );
+    }
+
+    #[test]
+    fn a_node_too_large_for_the_wire_is_refused_rather_than_truncated() {
+        assert_eq!(byte("--node", "0x02"), Ok(0x02));
+        assert_eq!(byte("--node", "255"), Ok(255));
+        assert_eq!(
+            byte("--node", "0x102"),
+            Err("--node 0x102 does not fit in a byte".into())
+        );
+        assert_eq!(byte("--slot", "x"), Err("x is not a number".into()));
+    }
 }

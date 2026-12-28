@@ -8,6 +8,8 @@ use std::sync::mpsc::{self, Receiver, TryRecvError};
 
 use super::Error;
 
+/// One piece of work on its own thread. Dropping the job before taking its
+/// result cancels it.
 pub(crate) struct Job<T> {
     receiver: Receiver<Result<T, Error>>,
     cancelled: Arc<AtomicBool>,
@@ -15,6 +17,8 @@ pub(crate) struct Job<T> {
 }
 
 impl<T: Send + 'static> Job<T> {
+    /// Run `work` on a thread called `name`, handing it the flag that says
+    /// the job was abandoned.
     pub fn start(
         name: &str,
         work: impl FnOnce(Arc<AtomicBool>) -> Result<T, Error> + Send + 'static,
@@ -39,6 +43,7 @@ impl<T: Send + 'static> Job<T> {
         })
     }
 
+    /// The result, once there is one, without waiting.
     pub fn poll(&self) -> Option<Result<T, Error>> {
         let result = match self.receiver.try_recv() {
             Ok(result) => Some(result),

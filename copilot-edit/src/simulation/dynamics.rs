@@ -2,10 +2,11 @@
 //! Coupled drivetrain, gas path, fuelling and slow thermal evolution.
 
 use super::Scenario;
-use super::state::{Inputs, State, lag, rpm_per_kmh};
+use super::state::{Inputs, State, TOP_GEAR, lag, nearest_gear, rpm_per_kmh};
 use cogware_can as g;
 
 impl State {
+    /// Advance the whole model by `dt` seconds, recorded inputs winning.
     pub(super) fn tick(&mut self, dt: f64, scenario: Scenario, input: &Inputs) {
         let (old_speed, old_rpm, old_tps, old_map) = (self.speed, self.rpm, self.tps, self.map);
         self.time += dt;
@@ -254,13 +255,7 @@ impl State {
             self.gear = input.bounded(&g::GEAR, 0.0, 0.0, 6.0).round() as u8;
         } else if input.get(&g::RPM).is_some() && self.speed > 5.0 {
             let rpm = input.bounded(&g::RPM, self.rpm, 0.0, 7200.0);
-            self.gear = (1..=6)
-                .min_by(|a, b| {
-                    (self.speed * rpm_per_kmh(*a) - rpm)
-                        .abs()
-                        .total_cmp(&(self.speed * rpm_per_kmh(*b) - rpm).abs())
-                })
-                .unwrap_or(1);
+            self.gear = nearest_gear(self.speed, rpm);
         } else if self.speed < 1.0 && self.pedal < 10.0 {
             self.gear = 0;
         } else if self.gear == 0 {
@@ -268,7 +263,7 @@ impl State {
         } else if self.shift_left == 0.0 {
             let coupled_rpm = self.speed * rpm_per_kmh(self.gear);
             let shift_rpm = if self.tps < 45.0 { 3000.0 } else { 5600.0 };
-            if coupled_rpm > shift_rpm && self.gear < 6 {
+            if coupled_rpm > shift_rpm && self.gear < TOP_GEAR {
                 self.gear += 1;
                 self.shift_left = 0.28;
             } else if coupled_rpm < 1500.0 && self.gear > 1 {
@@ -368,13 +363,14 @@ impl State {
         self.egt = input.bounded(&g::EGT1, lag(self.egt, exhaust, dt, 3.0), 20.0, 1050.0);
     }
 
+    /// Recompute everything that follows instantly from the rest of the state.
     pub(super) fn derive(&mut self, input: &Inputs) {
         self.battery = input.bounded(
             &g::BAT_VOL,
             if self.rpm < 500.0 {
                 12.6
             } else {
-                14.1 - (self.rpm < 1100.0) as u8 as f64 * 0.18
+                14.1 - if self.rpm < 1100.0 { 0.18 } else { 0.0 }
             },
             9.0,
             16.0,

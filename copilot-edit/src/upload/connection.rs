@@ -10,23 +10,30 @@ use super::bluetooth::{self, Bluetooth, Device};
 use super::job::Job;
 use super::{Error, Transport, wifi::Wifi};
 
-#[derive(Clone, Copy, Default, PartialEq, Eq)]
+/// The kind of link the user chose.
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum Link {
-    #[default]
     Bluetooth,
     Wifi,
     Lan,
 }
 
+/// A validated place to connect to.
 enum Target {
     Bluetooth(Device),
     Network(String),
 }
 
+/// A device as the picker lists it: its name, and the address that tells
+/// two of the same name apart.
+fn label(device: &Device) -> String {
+    format!("{} ({})", device.name, device.address)
+}
+
 impl Target {
     fn description(&self) -> String {
         match self {
-            Self::Bluetooth(device) => format!("{} ({})", device.name, device.address),
+            Self::Bluetooth(device) => label(device),
             Self::Network(addr) => addr.clone(),
         }
     }
@@ -42,12 +49,14 @@ impl Target {
     }
 }
 
+/// A connection being opened on a worker.
 pub(super) struct Connecting {
     pub label: String,
     pub started: Instant,
     pub job: Job<Box<dyn Transport>>,
 }
 
+/// The link chooser shared by the upload and connections dialogs.
 pub(super) struct Connection {
     link: Link,
     addr: String,
@@ -75,20 +84,24 @@ impl Default for Connection {
 }
 
 impl Connection {
+    /// Whether Bluetooth is the chosen kind of link.
     pub fn bluetooth(&self) -> bool {
         self.link == Link::Bluetooth
     }
 
+    /// Whether a device search is running.
     pub fn busy(&self) -> bool {
         self.scan.is_some()
     }
 
+    /// Abandon a running device search.
     pub fn cancel(&mut self) {
         if self.scan.take().is_some() {
             self.note = "Device search cancelled.".into();
         }
     }
 
+    /// Collect a finished device search without waiting for one.
     pub fn poll(&mut self) {
         let Some(result) = self.scan.as_ref().and_then(Job::poll) else {
             return;
@@ -140,10 +153,12 @@ impl Connection {
         Ok(Target::Network(addr.to_string()))
     }
 
+    /// Whether the choice is complete enough to connect.
     pub fn ready(&self) -> bool {
         !self.busy() && self.target().is_ok()
     }
 
+    /// Start connecting to the chosen target on a worker.
     pub fn connect(&self) -> Result<Connecting, Error> {
         let target = self.target()?;
         Ok(Connecting {
@@ -153,6 +168,7 @@ impl Connection {
         })
     }
 
+    /// Draw the chooser.
     pub fn show(&mut self, ui: &mut egui::Ui) {
         self.poll();
         let before = self.link;
@@ -219,7 +235,7 @@ impl Connection {
             }
             if self.busy() {
                 ui.spinner();
-                ui.label("Searching...");
+                ui.label("Searching…");
                 if ui.button("Cancel search").clicked() {
                     self.cancel();
                 }
@@ -233,8 +249,8 @@ impl Connection {
             .devices
             .iter()
             .find(|device| Some(&device.id) == self.selected.as_ref())
-            .map(|device| format!("{} ({})", device.name, device.address))
-            .unwrap_or_else(|| "Select a Bluetooth device...".into());
+            .map(label)
+            .unwrap_or_else(|| "Select a Bluetooth device…".into());
         ui.add_enabled_ui(!self.busy() && !self.devices.is_empty(), |ui| {
             egui::ComboBox::from_id_salt("bluetooth_device")
                 .width(340.0)
@@ -244,7 +260,7 @@ impl Connection {
                         ui.selectable_value(
                             &mut self.selected,
                             Some(device.id.clone()),
-                            format!("{} ({})", device.name, device.address),
+                            label(device),
                         );
                     }
                 });
@@ -366,7 +382,7 @@ mod tests {
         click(
             &mut connection,
             &ctx,
-            label(&output, "Select a Bluetooth device..."),
+            label(&output, "Select a Bluetooth device…"),
         );
         let output = frame(&mut connection, &ctx, vec![]);
         click(&mut connection, &ctx, label(&output, "Cogware (second)"));

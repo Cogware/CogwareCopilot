@@ -17,6 +17,7 @@ impl Driver {
         }
     }
 
+    /// Advance the log position and the engine model, wrapping at the log's end.
     pub(super) fn tick_playback(&mut self, delta_us: u64) {
         self.log_at_s += delta_us as f32 / 1_000_000.0;
         let mut step_us = delta_us;
@@ -100,12 +101,14 @@ impl Driver {
         self.apply_generated_values();
     }
 
+    /// Drop any log and restart the drive on the engine model alone.
     pub(crate) fn use_simulator(&mut self, scenario: Scenario) {
         self.log = None;
         self.engine.scenario = scenario;
         self.restart_drive();
     }
 
+    /// Restart the drive with `log` supplying the channels it recorded.
     pub(crate) fn use_log(&mut self, log: Log) {
         self.log = Some(log);
         self.restart_drive();
@@ -113,23 +116,16 @@ impl Driver {
 
     /// Explain which source supplies this channel rather than claiming defaults were measured.
     pub(crate) fn source_label(&self, id: u16) -> &'static str {
-        if matches!(
-            simulation::provenance(id),
-            Some(Provenance::Excluded) | None
-        ) {
-            "Not simulated"
-        } else if gauge_by_id(id).is_some_and(|gauge| {
+        let recorded = gauge_by_id(id).is_some_and(|gauge| {
             self.log
                 .as_ref()
                 .is_some_and(|log| log.filled.contains(&gauge.name))
-        }) {
-            "Recorded"
-        } else {
-            match simulation::provenance(id) {
-                Some(Provenance::Modelled) => "Simulated",
-                Some(Provenance::Nominal) => "Nominal demo value",
-                _ => "Not simulated",
-            }
+        });
+        match simulation::provenance(id) {
+            Some(Provenance::Excluded) | None => "Not simulated",
+            Some(_) if recorded => "Recorded",
+            Some(Provenance::Modelled) => "Simulated",
+            Some(Provenance::Nominal) => "Nominal demo value",
         }
     }
 }

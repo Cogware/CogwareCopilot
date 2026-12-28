@@ -132,3 +132,28 @@ fn a_connection_completed_after_cancellation_is_dropped() {
     assert!(result.is_err());
     assert!(dropped.load(Ordering::Relaxed));
 }
+
+#[test]
+fn what_arrived_before_the_car_closed_is_read_before_the_close_is_reported() {
+    // A result followed at once by the end of the connection. Reporting the
+    // close first threw the result away and called a finished push failed.
+    let server = std::net::TcpListener::bind("127.0.0.1:0").expect("a port");
+    let addr = server.local_addr().expect("an address").to_string();
+    let mut link = Wifi::connect(&addr).expect("a connection");
+    let (mut peer, _) = server.accept().expect("the editor");
+    peer.write_all(b"done").expect("a write");
+    drop(peer);
+
+    let mut heard = Vec::new();
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while heard.is_empty() && Instant::now() < deadline {
+        link.poll(&mut heard)
+            .expect("the bytes come before the close");
+    }
+    assert_eq!(heard, b"done");
+    let mut closed = Ok(());
+    while closed.is_ok() && Instant::now() < deadline {
+        closed = link.poll(&mut heard);
+    }
+    assert!(matches!(closed, Err(Error::Link(_))), "the close was lost");
+}

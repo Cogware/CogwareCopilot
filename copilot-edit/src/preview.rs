@@ -17,6 +17,12 @@ use copilot::scene::{Binding, Hotspot, Shape};
 use copilot::widget::{ROOT, Tree};
 use copilot::{MemorySurface, PixelFormat, Size};
 
+/// The colour of the selection outline and its handles.
+///
+/// Magenta for the same reason the missing-asset placeholder is: no scene
+/// ever chooses it, so it cannot be mistaken for content.
+const SELECTION: copilot::Color = copilot::Color::rgb(255, 0, 255);
+
 /// A scene loaded and ready to draw, or the reason it could not be.
 pub struct Preview {
     /// The widget tree, or `None` while the text does not parse.
@@ -39,6 +45,11 @@ pub struct Preview {
     pub error: Option<String>,
     /// Assets the scene asked for that could not be read.
     pub missing: Vec<String>,
+    /// The font files the scene lists, as it wrote them, for a picker.
+    pub font_files: Vec<String>,
+    /// Each of those files' bytes, or the built-in atlas for one that could
+    /// not be read, so a later font keeps its number.
+    font_bytes: Vec<Vec<u8>>,
     /// The scene's own antialiasing setting, which the document root draws
     /// with unless it says otherwise.
     pub antialias: bool,
@@ -65,6 +76,8 @@ impl Preview {
             shape: Shape::Rect,
             error: None,
             missing: Vec::new(),
+            font_files: Vec::new(),
+            font_bytes: Vec::new(),
             antialias: false,
             font: default_font(),
             surface: MemorySurface::new(Size { w: 1, h: 1 }, PixelFormat::Bgrx8888),
@@ -74,10 +87,8 @@ impl Preview {
 
     /// Replace the scene from source text, resolving assets relative to `base`.
     ///
-    /// A parse failure leaves the previous tree in place and records the
-    /// error. That is deliberate: the text is half-written for most of the
-    /// time anyone is typing in it, and blanking the preview on every
-    /// keystroke would make the editor useless.
+    /// A failure records the error and leaves the previous tree in place,
+    /// because the text is half-written for most of the time it is typed in.
     pub fn load(&mut self, text: &str, base: &Path) {
         let doc = match copilot::scene::parse(text) {
             Ok(d) => d,
@@ -128,6 +139,18 @@ impl Preview {
             };
         }
 
+        self.font_bytes.clear();
+        for request in &scene.font_requests {
+            match std::fs::read(base.join(request)) {
+                Ok(bytes) if Font::parse(&bytes).is_ok() => self.font_bytes.push(bytes),
+                _ => {
+                    self.missing.push(request.clone());
+                    self.font_bytes.push(copilot::font::DEFAULT.to_vec());
+                }
+            }
+        }
+        self.font_files = scene.font_requests;
+
         let bounds = scene.tree.get(ROOT).map(|n| n.rect);
         if let Some(r) = bounds {
             self.surface = MemorySurface::new(
@@ -147,34 +170,43 @@ impl Preview {
         self.error = None;
     }
 
-    /// The scene's own size, which is what the preview is scaled from.
-    ///
-    /// Known as soon as a scene loads, and needed before the frame is drawn:
-    /// the view has to be worked out first so the handles can be sized to it.
+    /// The font atlases the scene lists and this found, for sending to a
+    /// display with it. What the preview draws built-in, the display will too.
+    pub fn fonts(&self) -> Vec<crate::upload::Font> {
+        let mut fonts: Vec<crate::upload::Font> = Vec::new();
+        for (name, atlas) in self.font_files.iter().zip(&self.font_bytes) {
+            if !self.missing.contains(name) && !fonts.iter().any(|f| f.name == *name) {
+                fonts.push(crate::upload::Font {
+                    name: name.clone(),
+                    atlas: atlas.clone(),
+                });
+            }
+        }
+        fonts
+    }
+
+    /// The scene's own size, which is what the preview is scaled from and is
+    /// known as soon as a scene loads.
     #[must_use]
     pub fn scene_size(&self) -> (u32, u32) {
         let s = copilot::Surface::size(&self.surface);
         (s.w, s.h)
     }
 
-    /// Draw a one-pixel selection outline around `id`, after composing.
+    /// Draw a one-pixel selection outline around `id`, with handles `grab`
+    /// scene pixels in radius, after composing.
     ///
     /// Drawn onto the surface rather than as an egui overlay so it scales with
-    /// the preview exactly as the scene does. A widget one pixel tall must
-    /// show a marquee one pixel tall, or the highlight lies about the geometry
-    /// it is meant to be helping you check.
+    /// the preview exactly as the scene does.
     fn outline(&mut self, id: copilot::widget::NodeId, grab: i32) {
         let Some(tree) = &self.tree else { return };
         let Some(r) = tree.absolute_rect(id) else {
             return;
         };
-        // Magenta for the same reason the missing-asset placeholder is: no
-        // scene ever chooses it, so it cannot be mistaken for content.
-        copilot::render::stroke_rect(&mut self.surface, r, copilot::Color::rgb(255, 0, 255));
+        copilot::render::stroke_rect(&mut self.surface, r, SELECTION);
 
         // The eight grab points, drawn at the size they are clickable at, so
         // the target a person aims for is the target they hit.
-        let g = grab;
         let (w, h) = (r.size.w as i32, r.size.h as i32);
         for (ax, ay) in [
             (r.left(), r.top()),
@@ -186,18 +218,26 @@ impl Preview {
             (r.left() + w / 2, r.bottom()),
             (r.right(), r.bottom()),
         ] {
-            let box_ = copilot::Rect::new(ax - g, ay - g, g as u32 * 2, g as u32 * 2);
-            copilot::render::fill_rect(&mut self.surface, box_, copilot::Color::rgb(255, 0, 255));
+            // Open in the middle: eight solid blocks round a small lamp
+            // leave none of the lamp to look at.
+            let rim = (grab / 4).max(1);
+            for inset in 0..rim {
+                let side = ((grab - inset) * 2).max(1) as u32;
+                let handle = copilot::Rect::new(ax - grab + inset, ay - grab + inset, side, side);
+                copilot::render::stroke_rect(&mut self.surface, handle, SELECTION);
+            }
         }
     }
 
-    /// Advance time, then draw. Returns the frame as RGBA for egui.
+    /// Advance time, then draw. Returns the frame as RGBA for egui. `menus`
+    /// are the rig's, for the scene's menu widgets to show.
     pub fn frame(
         &mut self,
         now_us: u64,
         delta_us: u64,
         selected: Option<copilot::widget::NodeId>,
         grab: i32,
+        menus: &[copilot::menu::Menu],
     ) -> Option<(usize, usize, &[u8])> {
         let tree = self.tree.as_mut()?;
         self.anims.tick(tree, now_us);
@@ -205,6 +245,13 @@ impl Preview {
         // A trace steps on its own clock, not on the readings arriving.
         copilot::anim::tick_charts(tree, delta_us);
 
+        // Parsing an atlas is reading its header, so doing it every frame
+        // costs less than holding fonts that borrow from this struct would.
+        let fonts: Vec<Font<'_>> = self
+            .font_bytes
+            .iter()
+            .map(|bytes| Font::parse(bytes).unwrap_or_else(|_| default_font()))
+            .collect();
         compose_all(
             &mut self.surface,
             tree,
@@ -212,7 +259,8 @@ impl Preview {
                 images: &self.images,
                 anims: &self.clips,
                 font: &self.font,
-                menus: &[],
+                menus,
+                fonts: &fonts,
             },
         );
         tree.clear_damage();

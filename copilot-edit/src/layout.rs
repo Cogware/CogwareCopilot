@@ -3,10 +3,9 @@
 //! being edited are drawn.
 //!
 //! One camera frames the whole row, so zooming and panning move every
-//! display together and a change to the cluster can be checked against the
-//! gauges beside it without re-fitting. The row is a coordinate space of its
-//! own -- scene pixels, with each display at an offset -- and the active
-//! display's [`View`] is the row's view shifted to where it sits.
+//! display together. The row is a coordinate space of its own -- scene
+//! pixels, with each display at an offset -- and the active display's
+//! [`View`] is the row's view shifted to where it sits.
 
 use copilot::scene::Shape;
 
@@ -25,6 +24,10 @@ const ACTIVE: egui::Color32 = egui::Color32::from_rgba_premultiplied(80, 200, 25
 
 /// The ring drawn where a round panel's bezel would be.
 const BEZEL: egui::Color32 = egui::Color32::from_rgb(0x3d, 0x46, 0x50);
+
+/// The place a display holds in the row while its scene will not build, so
+/// it stays visible and clickable.
+const PLACEHOLDER_SIZE: (u32, u32) = (320, 240);
 
 /// A row of displays in one coordinate space.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -70,11 +73,9 @@ impl View {
 
 /// Paint the corners a round panel hides behind its bezel, and the bezel.
 ///
-/// A stroke of the panel colour, wide enough to reach the corners, clipped to
-/// the display's own rectangle so it cannot spill onto a neighbour. The
-/// compositor still draws the whole rectangle underneath -- on the real panel
-/// it is the glass that clips -- so this is the preview telling the truth
-/// about what will be seen rather than about what is drawn.
+/// The compositor still draws the whole rectangle -- on the real panel it is
+/// the glass that clips -- so this shows what will be seen rather than what
+/// is drawn. Clipped to `rect` so it cannot spill onto a neighbour.
 pub(crate) fn mask_round(ui: &egui::Ui, rect: egui::Rect) {
     let painter = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
     let r = rect.width().min(rect.height()) / 2.0;
@@ -111,10 +112,6 @@ impl App {
 
     /// Draw the displays not being edited, each in its place in `row`, and
     /// return the one that was clicked, if any.
-    ///
-    /// The dummy values go onto each tree just before it is drawn and come
-    /// off after, exactly as they do for the active display, so one RPM
-    /// slider moves every tachometer in the rig.
     pub(crate) fn draw_others(
         &mut self,
         ui: &mut egui::Ui,
@@ -143,23 +140,15 @@ impl App {
                 egui::vec2(sw, sh),
             );
 
+            // Driven exactly as the active display is, so one RPM slider
+            // moves every tachometer in the rig.
             let driven = match doc.preview.tree.as_mut() {
                 Some(t) => driver.apply(t, &doc.preview.bindings),
                 None => Vec::new(),
             };
-            if let Some((w, h, rgba)) = doc.preview.frame(now_us, delta_us, None, 0) {
-                let img = if here.scale < 1.0 {
-                    let (tw, th) = ((sw.round() as usize).max(1), (sh.round() as usize).max(1));
-                    let small = crate::shrink::shrink(rgba, w, h, tw, th);
-                    egui::ColorImage::from_rgba_unmultiplied([tw, th], &small)
-                } else {
-                    egui::ColorImage::from_rgba_unmultiplied([w, h], rgba)
-                };
-                let filter = if here.scale < 1.0 {
-                    egui::TextureOptions::LINEAR
-                } else {
-                    egui::TextureOptions::NEAREST
-                };
+            let menus = rig.rig.menus.as_slice();
+            if let Some((w, h, rgba)) = doc.preview.frame(now_us, delta_us, None, 0, menus) {
+                let (img, filter) = crate::canvas::frame_image(rgba, (w, h), (sw, sh), here.scale);
                 match &mut doc.texture {
                     Some(t) => t.set(img, filter),
                     None => {
@@ -257,13 +246,12 @@ impl App {
     }
 }
 
+/// The size a display takes in the row.
 fn display_size(preview: &crate::preview::Preview) -> (u32, u32) {
     if preview.tree.is_some() {
         preview.scene_size()
     } else {
-        // A failed scene still needs a visible, clickable place in the rig,
-        // rather than the renderer's one-pixel uninitialised surface.
-        (320, 240)
+        PLACEHOLDER_SIZE
     }
 }
 

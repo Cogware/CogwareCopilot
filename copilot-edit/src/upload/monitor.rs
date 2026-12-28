@@ -8,6 +8,18 @@ use super::ui::WARN;
 use super::watch::Watch;
 use super::{Error, Transport, diagnostics};
 
+/// The shortest gap between sets of preview readings: 50 a second, which a
+/// 60 Hz window rounds to every other frame. At 25 a needle on the glass
+/// moved in visible steps, and one late set left it standing for 80 ms.
+const FEED_EVERY: Duration = Duration::from_millis(20);
+
+/// How long an open link may stay unanswered before the dialog says so.
+const REPLY_WITHIN: Duration = Duration::from_secs(5);
+
+const WIFI_QUEUED: &str = "Wi-Fi settings queued for sending. Keep the connection open briefly, \
+    then restart the controller to join the network. This protocol does not confirm that \
+    settings were saved.";
+
 /// Connection progress and freshness for the editor's status bar.
 pub enum LinkState {
     /// No connection is open.
@@ -58,12 +70,12 @@ impl Monitor {
     pub fn link_state(&self) -> LinkState {
         if let Some(pending) = &self.connecting {
             return LinkState::Connecting {
-                what: format!("Connecting to {}...", pending.label),
+                what: format!("Connecting to {}…", pending.label),
             };
         }
         if self.connection.busy() {
             return LinkState::Connecting {
-                what: "Searching for Bluetooth devices...".into(),
+                what: "Searching for Bluetooth devices…".into(),
             };
         }
         match &self.watching {
@@ -75,12 +87,9 @@ impl Monitor {
         }
     }
 
-    /// Send preview readings through the existing connection, at most 25 times a second.
+    /// Send preview readings through the existing connection, at most 50 times a second.
     pub fn feed(&mut self, readings: &[(u16, i32)]) {
-        if self
-            .last_feed
-            .is_some_and(|at| at.elapsed() < Duration::from_millis(40))
-        {
+        if self.last_feed.is_some_and(|at| at.elapsed() < FEED_EVERY) {
             return;
         }
         let Some((link, _)) = self.watching.as_mut() else {
@@ -94,6 +103,7 @@ impl Monitor {
         }
     }
 
+    /// Collect finished background work and step the live session.
     fn advance(&mut self) {
         self.connection.poll();
         if let Some(result) = self
@@ -121,6 +131,8 @@ impl Monitor {
         }
     }
 
+    /// Close the window, abandoning a search or a connection attempt but
+    /// keeping an open session.
     fn hide(&mut self) {
         self.open = false;
         self.connecting = None;
@@ -163,7 +175,7 @@ impl Monitor {
         if let Some(pending) = &self.connecting {
             ui.horizontal(|ui| {
                 ui.spinner();
-                ui.label(format!("Connecting to {}...", pending.label));
+                ui.label(format!("Connecting to {}…", pending.label));
             });
             ui.small(format!(
                 "Elapsed: {} s. You can keep editing while this connects.",
@@ -180,11 +192,11 @@ impl Monitor {
             if watch.latest().is_none() {
                 ui.horizontal(|ui| {
                     ui.spinner();
-                    ui.label("Waiting for controller status...");
+                    ui.label("Waiting for controller status…");
                 });
                 if self
                     .connected_at
-                    .is_some_and(|at| at.elapsed() > Duration::from_secs(5))
+                    .is_some_and(|at| at.elapsed() > REPLY_WITHIN)
                 {
                     ui.colored_label(WARN, "The connection is open, but the controller has not replied. Check its power and firmware, or disconnect and try again.");
                 }
@@ -245,19 +257,23 @@ impl Monitor {
                 ui.add(egui::TextEdit::singleline(&mut self.password).password(true));
             });
             ui.small("Leave the password empty only for an open network.");
-            if ui.add_enabled(!self.ssid.is_empty(), egui::Button::new("Send Wi-Fi settings")).clicked()
+            let send = egui::Button::new("Send Wi-Fi settings");
+            if ui.add_enabled(!self.ssid.is_empty(), send).clicked()
                 && let Some((link, _)) = self.watching.as_mut()
             {
-                self.stored = Some(
-                    super::set_network(link.as_mut(), &self.ssid, &self.password).map(|()| {
-                        self.password.clear();
-                        "Wi-Fi settings queued for sending. Keep the connection open briefly, then restart the controller to join the network. This protocol does not confirm that settings were saved.".into()
-                    }),
-                );
+                let sent = super::set_network(link.as_mut(), &self.ssid, &self.password);
+                if sent.is_ok() {
+                    self.password.clear();
+                }
+                self.stored = Some(sent.map(|()| WIFI_QUEUED.into()));
             }
             match &self.stored {
-                Some(Ok(message)) => { ui.label(message); }
-                Some(Err(error)) => { ui.colored_label(WARN, error.to_string()); }
+                Some(Ok(message)) => {
+                    ui.label(message);
+                }
+                Some(Err(error)) => {
+                    ui.colored_label(WARN, error.to_string());
+                }
                 None => {}
             }
         });
@@ -380,7 +396,7 @@ mod tests {
         );
         assert!(output.shapes.iter().any(|shape| matches!(
             &shape.shape, egui::Shape::Text(text)
-                if text.galley.job.text == "Connecting to Test controller..."
+                if text.galley.job.text == "Connecting to Test controller…"
         )));
         drop(monitor);
         release.send(()).expect("release cancelled worker");

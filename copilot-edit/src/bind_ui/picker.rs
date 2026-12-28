@@ -2,7 +2,7 @@
 //! Searchable data sources, keeping gauge banks distinct from individual indicators.
 
 use super::{Pick, symbol};
-use copilot::cogware_can::indicators::ALL_INDICATORS;
+use copilot::cogware_can::indicators::{ALL_INDICATORS, Indicator};
 use copilot::cogware_can::{ALL_GAUGES, GaugeData};
 
 fn words(raw: &str) -> String {
@@ -26,7 +26,8 @@ fn words(raw: &str) -> String {
         .join(" ")
 }
 
-fn gauge_title(g: &GaugeData) -> String {
+/// A gauge by the name a person would call it, not its code on the bus.
+pub(crate) fn gauge_title(g: &GaugeData) -> String {
     let name = match g.name {
         "RPM" => "Engine speed",
         "CLNT" => "Coolant temperature",
@@ -45,7 +46,7 @@ fn gauge_title(g: &GaugeData) -> String {
 
 fn title(pick: Pick) -> String {
     match pick {
-        Pick::None => "No data binding".into(),
+        Pick::None => "None".into(),
         Pick::Gauge(g) => format!("{} · {}", gauge_title(g), symbol(g.unit)),
         Pick::Lamp(ind) => format!("{} (indicator)", words(ind.name())),
     }
@@ -58,71 +59,117 @@ fn matches(query: &str, text: &str) -> bool {
         .all(|term| text.contains(&term.to_lowercase()))
 }
 
+/// Every gauge with the name a person reads, in the order of those names.
+fn gauges_by_title() -> Vec<(String, &'static GaugeData)> {
+    let mut all: Vec<_> = ALL_GAUGES.iter().map(|g| (gauge_title(g), *g)).collect();
+    all.sort_by_cached_key(|(label, _)| label.to_lowercase());
+    all
+}
+
+/// Every tell-tale with the name a person reads, in the order of those names.
+fn lamps_by_title() -> Vec<(String, Indicator)> {
+    let mut all: Vec<_> = ALL_INDICATORS
+        .iter()
+        .map(|ind| (words(ind.name()), *ind))
+        .collect();
+    all.sort_by_cached_key(|(label, _)| label.to_lowercase());
+    all
+}
+
+/// The sources `search` leaves, gauges first, each list in name order.
+fn found(search: &str) -> Vec<(Pick, String, Option<String>)> {
+    let gauges = gauges_by_title().into_iter().filter_map(|(label, g)| {
+        let text = format!("{label} {} {} {:?}", g.name, symbol(g.unit), g.source);
+        matches(search, &text).then(|| {
+            (
+                Pick::Gauge(g),
+                format!("{label} · {} [{}]", symbol(g.unit), g.name),
+                Some(format!(
+                    "Source: {:?}\nCAN identifier: 0x{:03X}\nScene gauge: {}",
+                    g.source, g.id, g.name
+                )),
+            )
+        })
+    });
+    let lamps = lamps_by_title().into_iter().filter_map(|(label, ind)| {
+        matches(search, &format!("{label} {}", ind.name()))
+            .then(|| (Pick::Lamp(ind), format!("{label} [{}]", ind.name()), None))
+    });
+    gauges.chain(lamps).collect()
+}
+
 /// Choose a gauge or individual indicator without changing their stored identifiers.
-pub(super) fn show(ui: &mut egui::Ui, now: Pick) -> Pick {
+pub(super) fn show(ui: &mut egui::Ui, now: Pick, salt: &str) -> Pick {
     let mut picked = now;
-    let id = ui.id().with("source-search");
+    let id = ui.id().with(("source-search", salt));
+    let was_open = ui.id().with(("source-open", salt));
     let mut search = ui
         .data(|data| data.get_temp::<String>(id))
         .unwrap_or_default();
-    egui::ComboBox::from_id_salt("data-source")
+    let opened = egui::ComboBox::from_id_salt(("data-source", salt))
         .selected_text(title(now))
         .width(210.0)
         .height(420.0)
         .show_ui(ui, |ui| {
+            let list = found(&search);
             ui.horizontal(|ui| {
-                ui.add(
+                let field = ui.add(
                     egui::TextEdit::singleline(&mut search)
-                        .hint_text("Search name, code, unit or source")
+                        .hint_text("Search")
                         .desired_width(250.0),
                 );
+                // The list has just opened: typing should filter it without
+                // a click into the box first.
+                if !ui.data(|data| data.get_temp::<bool>(was_open).unwrap_or(false)) {
+                    field.request_focus();
+                }
+                // Enter takes the first match, so a name can be typed and
+                // accepted without leaving the keyboard.
+                if field.lost_focus()
+                    && ui.input(|i| i.key_pressed(egui::Key::Enter))
+                    && let Some((first, ..)) = list.first()
+                {
+                    picked = *first;
+                    ui.memory_mut(egui::Memory::close_popup);
+                }
                 if ui.small_button("Clear").clicked() {
                     search.clear();
                 }
             });
-            ui.selectable_value(&mut picked, Pick::None, "No data binding");
+            ui.selectable_value(&mut picked, Pick::None, "None");
             ui.separator();
-            ui.strong("Gauge readings");
-            let mut count = 0;
-            for g in ALL_GAUGES {
-                let label = gauge_title(g);
-                if !matches(
-                    &search,
-                    &format!("{label} {} {} {:?}", g.name, symbol(g.unit), g.source),
-                ) {
-                    continue;
+            let mut heading = None;
+            for (pick, label, hover) in &list {
+                let lamp = matches!(pick, Pick::Lamp(_));
+                if heading != Some(lamp) {
+                    if lamp {
+                        ui.separator();
+                        ui.strong("Individual indicators");
+                        ui.weak("Choose one lamp, not its whole bank: 0 = off, 1 = on.");
+                    } else {
+                        ui.strong("Gauge readings");
+                    }
+                    heading = Some(lamp);
                 }
-                count += 1;
-                ui.selectable_value(
-                    &mut picked,
-                    Pick::Gauge(g),
-                    format!("{label} · {} [{}]", symbol(g.unit), g.name),
-                )
-                .on_hover_text(format!(
-                    "Source: {:?}\nCAN identifier: 0x{:03X}\nScene gauge: {}",
-                    g.source, g.id, g.name
-                ));
-            }
-            ui.separator();
-            ui.strong("Individual indicators");
-            ui.weak("Choose one lamp, not its whole bank: 0 = off, 1 = on.");
-            for ind in ALL_INDICATORS {
-                let label = words(ind.name());
-                if !matches(&search, &format!("{label} {}", ind.name())) {
-                    continue;
+                let row = ui.selectable_value(&mut picked, *pick, label);
+                if let Some(hover) = hover {
+                    row.on_hover_text(hover);
                 }
-                count += 1;
-                ui.selectable_value(
-                    &mut picked,
-                    Pick::Lamp(*ind),
-                    format!("{label} [{}]", ind.name()),
-                );
             }
-            if count == 0 {
+            if list.is_empty() {
                 ui.weak("No matching data sources. Try fewer words or Clear.");
             }
-        });
-    ui.data_mut(|data| data.insert_temp(id, search));
+        })
+        .inner
+        .is_some();
+    // A search is for one visit: the next time the list opens it is whole.
+    if !opened || picked != now {
+        search.clear();
+    }
+    ui.data_mut(|data| {
+        data.insert_temp(was_open, opened);
+        data.insert_temp(id, search);
+    });
     picked
 }
 
@@ -144,6 +191,48 @@ mod tests {
         assert!(matches("temperature °C", &text));
         assert!(!matches("voltage", &text));
         assert!(matches("", &text));
+    }
+
+    #[test]
+    fn sources_are_listed_by_the_name_a_person_reads() {
+        let all = found("");
+        let (gauges, lamps): (Vec<_>, Vec<_>) = all
+            .iter()
+            .partition(|(pick, ..)| matches!(pick, Pick::Gauge(_)));
+        assert_eq!(gauges.len(), ALL_GAUGES.len());
+        assert_eq!(lamps.len(), ALL_INDICATORS.len());
+        let in_order = |names: Vec<String>| names.windows(2).all(|pair| pair[0] <= pair[1]);
+        assert!(in_order(
+            gauges_by_title()
+                .into_iter()
+                .map(|(t, _)| t.to_lowercase())
+                .collect()
+        ));
+        assert!(in_order(
+            lamps_by_title()
+                .into_iter()
+                .map(|(t, _)| t.to_lowercase())
+                .collect()
+        ));
+        // Gauges come before lamps, so the first match of a search that finds
+        // both is the reading and not one bit of it.
+        let first_lamp = all
+            .iter()
+            .position(|(pick, ..)| matches!(pick, Pick::Lamp(_)))
+            .unwrap();
+        assert!(
+            all[..first_lamp]
+                .iter()
+                .all(|(pick, ..)| matches!(pick, Pick::Gauge(_)))
+        );
+    }
+
+    #[test]
+    fn typing_narrows_the_list_and_its_first_row_is_what_enter_takes() {
+        let hits = found("odom");
+        assert_eq!(hits.len(), 1);
+        assert!(matches!(hits[0].0, Pick::Gauge(g) if g.name == "ODOMETER"));
+        assert!(found("no such reading anywhere").is_empty());
     }
 
     #[test]

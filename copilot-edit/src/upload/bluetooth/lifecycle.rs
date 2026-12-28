@@ -7,6 +7,7 @@ use std::time::Duration;
 
 use super::{Error, IDLE, IO_TIMEOUT};
 
+/// How long a disconnect or scan stop may take before it is reported stuck.
 const CLEANUP_TIMEOUT: Duration = Duration::from_secs(2);
 
 /// Both the request and the owning transport may stop a radio worker.

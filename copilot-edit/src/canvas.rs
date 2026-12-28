@@ -1,17 +1,19 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! The preview, and everything a pointer can do to it.
 //!
-//! The whole direct-manipulation story: hovering, selecting, dragging,
-//! resizing, snapping, the guides that explain a snap, the rubber band, the
-//! right-click menu, and the zoom and pan that make a full-size cluster
-//! inspectable. Apart from the rest of the chrome because this is the only
-//! panel where a click means something about the scene rather than about the
-//! editor.
+//! Hovering, selecting, dragging, resizing, snapping, the rubber band, the
+//! right-click menu, and zoom and pan. Apart from the rest of the chrome
+//! because this is the only panel where a click means something about the
+//! scene rather than about the editor.
 
 mod chrome;
+mod gaps;
 mod paint;
+pub(crate) mod scale;
 #[cfg(test)]
 mod tests;
+
+use copilot::widget::NodeId;
 
 use crate::drive::Driver;
 use crate::handle::{Handle, hit_handle, resize};
@@ -61,6 +63,7 @@ impl App {
             self.frame_curve(extent, offset, avail_size);
             let view_all = self.camera.view(extent, avail_min, avail_size);
             let view = view_all.shifted(offset);
+            self.look_at = Some(view.to_scene((area.center().x, area.center().y)));
 
             // The letterbox around the image. Registered before the image so
             // the image wins where they overlap. A click on the bare panel
@@ -74,9 +77,7 @@ impl App {
 
             // The dummy values go onto the tree just before it is drawn and
             // come off straight after, so the tree the inspector reads holds
-            // what the file says. Left on, the inspector showed a swept
-            // gauge at wherever the sweep had got to, and the file's own
-            // value was nowhere on screen.
+            // what the file says rather than wherever a sweep has got to.
             let driven = match self.preview.tree.as_mut() {
                 Some(t) => self.driver.apply(t, &self.preview.bindings),
                 None => Vec::new(),
@@ -84,27 +85,13 @@ impl App {
             if let Some((w, h, rgba)) = self.preview.frame(
                 now_us,
                 delta_us,
-                self.selected.filter(|_| editable),
+                // No resize squares under the point handles while a curve is
+                // being shaped: they are not what a drag there would take.
+                self.selected.filter(|_| editable && self.curve.is_none()),
                 view.grab(),
+                self.rig.as_ref().map_or(&[], |r| r.rig.menus.as_slice()),
             ) {
-                // Shown smaller than life, the frame is shrunk here with
-                // every pixel counted, and the GPU smooths the fraction
-                // left. Shown at life size or larger it goes up as it is,
-                // nearest-sampled, so a zoomed pixel stays a crisp square.
-                let (img, filter) = if view.scale < 1.0 {
-                    let (sw, sh) = view.shown(scene);
-                    let (tw, th) = ((sw.round() as usize).max(1), (sh.round() as usize).max(1));
-                    let small = crate::shrink::shrink(rgba, w, h, tw, th);
-                    (
-                        egui::ColorImage::from_rgba_unmultiplied([tw, th], &small),
-                        egui::TextureOptions::LINEAR,
-                    )
-                } else {
-                    (
-                        egui::ColorImage::from_rgba_unmultiplied([w, h], rgba),
-                        egui::TextureOptions::NEAREST,
-                    )
-                };
+                let (img, filter) = frame_image(rgba, (w, h), view.shown(scene), view.scale);
                 match &mut self.texture {
                     Some(t) => t.set(img, filter),
                     None => self.texture = Some(ctx.load_texture("preview", img, filter)),
@@ -146,6 +133,7 @@ impl App {
             // both. Everything below -- picking, dragging, the marquee, the
             // context menu -- is held until Done.
             if self.curve.is_some() {
+                self.canvas_navigation(ui, area, extent, view_all.scale);
                 self.curve_overlay(ui, &view);
                 return;
             }
@@ -199,13 +187,13 @@ impl App {
 
             // A press begins a drag. The handles are tested where the button
             // went *down*, not where the pointer is once egui has decided
-            // this is a drag -- which is six points on. A handle's whole
-            // target is six points wide, so testing it there turned most
-            // corner grabs into body drags.
+            // this is a drag: that is six points on, and a handle's whole
+            // target is six points wide.
             if (resp.drag_started_by(PRIMARY) || backdrop.drag_started_by(PRIMARY))
                 && let Some(press) = ctx.input(|i| i.pointer.press_origin())
             {
-                self.press(to_scene(press), view.grab(), shift);
+                let alt = ctx.input(|i| i.modifiers.alt);
+                self.press(to_scene(press), view.grab(), shift, alt);
             }
             let pos = ctx.input(|i| i.pointer.interact_pos());
             if (resp.dragged_by(PRIMARY) || backdrop.dragged_by(PRIMARY))
@@ -223,6 +211,7 @@ impl App {
                     self.marquee_select(a, b, shift);
                 }
                 self.drag = None;
+                self.finish_scaling();
                 self.group.clear();
                 self.guides = Guides::default();
                 // The next edit is a new undo step.
@@ -269,8 +258,9 @@ impl App {
                 self.select(None);
             }
             let what = self.selection_label();
-            resp.context_menu(|ui| cmd = menu::context_menu(ui, what.as_deref()));
-            backdrop.context_menu(|ui| cmd = cmd.or(menu::context_menu(ui, None)));
+            let several = !self.extra.is_empty();
+            resp.context_menu(|ui| cmd = menu::context_menu(ui, what.as_deref(), several));
+            backdrop.context_menu(|ui| cmd = cmd.or(menu::context_menu(ui, None, false)));
         });
         if let Some(c) = cmd {
             self.run(c);
@@ -285,6 +275,10 @@ impl App {
 
     /// The handle of the primary selection under `p`, if any.
     fn handle_at(&self, p: copilot::Point, grab: i32) -> Option<Handle> {
+        // Several widgets share one set of handles, on the box round them all.
+        if let Some(all) = self.group_box() {
+            return hit_handle(all, p, grab).filter(|h| *h != Handle::Body);
+        }
         let id = self.selected?;
         let screen = self.preview.tree.as_ref()?.absolute_rect(id)?;
         hit_handle(screen, p, grab)
@@ -294,12 +288,22 @@ impl App {
     /// to move, or nothing, in which case a rubber band starts.
     ///
     /// A press on something not selected selects it and drags it in one
-    /// motion, as every other editor does. Having to click first was a second
-    /// gesture whose only effect was to make the first feel broken. A press
-    /// on something already selected drags the whole selection with it.
-    fn press(&mut self, p: copilot::Point, grab: i32, shift: bool) {
+    /// motion; a press on something already selected drags the whole
+    /// selection with it.
+    ///
+    /// A handle scales rather than resizes when it is the group's, or when
+    /// `with_contents` asks for a single widget's children to follow it.
+    fn press(&mut self, p: copilot::Point, grab: i32, shift: bool, with_contents: bool) {
         let rect_of = |app: &App, id: NodeId| app.preview.tree.as_ref()?.get(id).map(|n| n.rect);
-        if let Some(h) = self.handle_at(p, grab).filter(|h| *h != Handle::Body)
+        let handle = self.handle_at(p, grab).filter(|h| *h != Handle::Body);
+        if let Some(h) = handle
+            && (with_contents || !self.extra.is_empty())
+            && let Some(from) = self.begin_scaling()
+        {
+            self.drag = Some((p, from, h));
+            return;
+        }
+        if let Some(h) = handle
             && let Some(id) = self.selected
             && let Some(start) = rect_of(self, id)
         {
@@ -337,6 +341,9 @@ impl App {
         };
         let Some(id) = self.selected else { return };
         let (mut dx, mut dy) = (now.x.saturating_sub(from.x), now.y.saturating_sub(from.y));
+        if self.tools.scaling.is_some() {
+            return self.scale_to(scale::dragged(start, grabbed, dx, dy));
+        }
         // Ctrl held down turns snapping off for this drag alone. The checkbox
         // is for a session, and the moment a snap is wrong is not the moment
         // to go and find it.
@@ -388,7 +395,34 @@ impl App {
     }
 }
 
-use copilot::widget::NodeId;
+/// A rendered frame as the texture to show it with.
+///
+/// Shown smaller than life it is shrunk here with every pixel counted and the
+/// GPU smooths the fraction left; at life size or larger it goes up as it is,
+/// nearest-sampled, so a zoomed pixel stays a crisp square.
+pub(crate) fn frame_image(
+    rgba: &[u8],
+    (w, h): (usize, usize),
+    shown: (f32, f32),
+    scale: f32,
+) -> (egui::ColorImage, egui::TextureOptions) {
+    if scale < 1.0 {
+        let (tw, th) = (
+            (shown.0.round() as usize).max(1),
+            (shown.1.round() as usize).max(1),
+        );
+        let small = crate::shrink::shrink(rgba, w, h, tw, th);
+        (
+            egui::ColorImage::from_rgba_unmultiplied([tw, th], &small),
+            egui::TextureOptions::LINEAR,
+        )
+    } else {
+        (
+            egui::ColorImage::from_rgba_unmultiplied([w, h], rgba),
+            egui::TextureOptions::NEAREST,
+        )
+    }
+}
 
 /// The cursor that says what dragging `h` will do.
 fn cursor_for(h: Handle) -> egui::CursorIcon {
@@ -412,9 +446,8 @@ pub(crate) struct Gesture {
 
 /// The gesture a widget's response is part of, if any.
 ///
-/// A drag or a focused text field is a gesture in progress; a drag just
-/// released or a field just left is its end; a click is neither, and each
-/// one is its own undo step.
+/// A drag or a focused text field is a gesture in progress and its release
+/// is the end; a click is neither, and each one is its own undo step.
 pub(crate) fn gesture(r: &egui::Response) -> Option<Gesture> {
     let going = r.dragged() || r.has_focus();
     let ending = r.drag_stopped() || r.lost_focus();
@@ -426,15 +459,9 @@ pub(crate) fn gesture(r: &egui::Response) -> Option<Gesture> {
 
 /// Whether a response represents a person changing something.
 ///
-/// `Response::changed` alone is not that. A widget bound to a value something
-/// else is moving -- an animated bar, a swept gauge -- reports a change every
-/// frame as it re-reads and rounds it, and the inspector would dutifully write
-/// the animation's current position back into the scene file. Selecting an
-/// animated widget was enough to mark the document modified, and a save after
-/// that would bake the frame it happened to be on into the source.
-///
-/// So a commit needs evidence of a hand: a drag in progress or just finished,
-/// a click, or the keyboard focus a typed-in value has.
+/// `Response::changed` alone is not that: a control showing an animated or
+/// swept value reports a change every frame, and writing that back would
+/// bake the animation's position into the scene. A commit needs a hand.
 pub(crate) fn committed(r: &egui::Response) -> bool {
     r.changed()
         && (r.dragged() || r.drag_stopped() || r.clicked() || r.has_focus() || r.lost_focus())

@@ -1,25 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Playing back a log the car actually recorded.
 //!
-//! The simulated car next door agrees with itself -- revs drop into a gear,
-//! coolant climbs and stays -- but everything in it was reasoned out from a
-//! speed trace. A real log has what reasoning does not: the sensor that
-//! drops out for a tenth of a second, the idle that hunts, the AFR spike on
-//! a gear change. A layout read against one of those is read against what it
-//! will actually have to show.
-//!
-//! Anything with a header row and numbers under it: TunerStudio's `.msl` and
-//! its tab-separated columns, a Haltech or AEM export, a spreadsheet saved as
-//! CSV. The header names the channels, this matches them against the gauge
-//! table, and the columns it cannot place are left alone rather than guessed
-//! at -- a log is somebody's data and a wrong guess is worse than a gap.
-//!
-//! # Units are taken as the gauge's own
-//!
-//! A column called `CLT` is written to `CLNT` as it stands. If the log holds
-//! Fahrenheit and the gauge reads Celsius, the number is wrong and looks it;
-//! nothing here tries to detect that, because a log that says `190` could be
-//! either and guessing turns a visible fault into an invisible one.
+//! Reads anything with a header row and numbers under it: TunerStudio's
+//! `.msl`, a Haltech or AEM export, a spreadsheet saved as CSV. Header names
+//! are matched against the gauge table and columns that match nothing are
+//! reported, not guessed at. Values are taken to be in the gauge's own unit:
+//! a log in Fahrenheit reads wrong and looks it, which beats a silent guess.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -31,6 +17,9 @@ struct Channel {
     /// Scaled to the raw integer the bus carries, once at load.
     raw: Vec<i32>,
 }
+
+/// Rows a second assumed for a log with no clock column: what a stock logger writes.
+const ROWS_PER_SECOND: f32 = 10.0;
 
 /// A log, ready to be played back.
 #[derive(Debug)]
@@ -45,6 +34,8 @@ pub struct Log {
     /// Header columns that matched no gauge, so somebody can see what was
     /// skipped rather than wonder why a needle never moves.
     pub skipped: Vec<String>,
+    /// Set only by [`Log::us06`]; a file can be called anything.
+    built_in: bool,
 }
 
 impl Log {
@@ -60,12 +51,9 @@ impl Log {
         self.times_s.len()
     }
 
-    /// Every channel's reading `at_s` seconds in, looping at the end.
-    ///
-    /// Held at the sample rather than interpolated between two: a log is what
-    /// the car recorded, and a value it never held is not in it. A logger
-    /// sampling at ten or twenty a second is already finer than the bus
-    /// carries.
+    /// Every channel's reading `at_s` seconds in, looping at the end. Held at
+    /// the last sample, not interpolated: a value the car never held is not
+    /// in the log.
     pub fn at(&self, at_s: f32) -> Vec<(u16, i32)> {
         if self.times_s.is_empty() {
             return Vec::new();
@@ -87,18 +75,8 @@ impl Log {
             .collect()
     }
 
-    /// The drive every build has, with no file to go and find.
-    ///
-    /// The EPA's US06 dynamometer schedule: a car driven hard on a rolling
-    /// road, published by the United States government and measured rather
-    /// than modelled. It carries road speed and nothing else, which is what
-    /// the published schedule is -- so it fills the speed and leaves the rest
-    /// to whatever else is driving, instead of inventing channels and calling
-    /// them a log.
-    ///
-    /// One sample a second, which is the rate it was published at. Playing it
-    /// faster would not add anything: the trace is the seconds, and between
-    /// two of them the car really was somewhere this file does not say.
+    /// The built-in drive: the EPA's US06 dynamometer schedule, one sample a
+    /// second as published. It carries road speed and nothing else.
     #[must_use]
     pub fn us06() -> Log {
         let speed = cogware_can::trace::SPEED_DKMH;
@@ -109,18 +87,22 @@ impl Log {
         Log {
             name: "US06 (built in)".into(),
             times_s: (0..speed.len()).map(|i| i as f32).collect(),
-            // Tenths of a km/h at both ends, so the published numbers go
-            // across as they were published.
-            channels: alloc_channel(vss.id, speed),
+            // The trace and the gauge both count tenths of a km/h, so the
+            // published numbers go across unscaled.
+            channels: vec![Channel {
+                id: vss.id,
+                raw: speed.iter().map(|v| i32::from(*v)).collect(),
+            }],
             filled: vec![vss.name],
             skipped: Vec::new(),
+            built_in: true,
         }
     }
 
     /// Whether this is the built-in trace rather than somebody's own log.
     #[must_use]
     pub fn is_built_in(&self) -> bool {
-        self.name.starts_with("US06")
+        self.built_in
     }
 
     /// Read a log from a file.
@@ -133,7 +115,7 @@ impl Log {
         Log::parse(&name, &text)
     }
 
-    /// The same, from text already in hand.
+    /// Read a log from text already in hand; `name` is what to call it.
     pub fn parse(name: &str, text: &str) -> Result<Log, String> {
         let lines: Vec<&str> = text.lines().collect();
         // Tabs if the file uses them at all: a CSV exported from a
@@ -167,10 +149,11 @@ impl Log {
             }
         }
 
-        // Which column is the clock, and which columns are gauges.
         let time_col = header.iter().position(|h| {
-            let k = key(h);
-            k == "time" || k == "times" || k == "seconds" || k == "secs" || k == "timestamp"
+            matches!(
+                key(h).as_str(),
+                "time" | "times" | "seconds" | "secs" | "timestamp"
+            )
         });
         let mut wanted: Vec<(usize, u16, f32)> = Vec::new();
         let mut filled = Vec::new();
@@ -195,13 +178,13 @@ impl Log {
         }
 
         let mut times_s = Vec::new();
-        let mut cols: BTreeMap<usize, Vec<i32>> =
+        // `None` where a cell is blank or not a number, filled in below.
+        let mut cols: BTreeMap<usize, Vec<Option<i32>>> =
             wanted.iter().map(|(c, _, _)| (*c, Vec::new())).collect();
         for (n, line) in lines.iter().enumerate().skip(first_row) {
             let f = split(line);
-            // A short or non-numeric line is the end of the data as often as
-            // it is a fault -- loggers write a footer -- so it stops the read
-            // rather than failing it.
+            // A short or non-numeric line is a footer or a marker as often as
+            // it is a fault, so it is skipped rather than failing the read.
             if f.len() < header.len() || !f.iter().take(2).any(|s| is_number(s)) {
                 continue;
             }
@@ -210,26 +193,23 @@ impl Log {
                 .and_then(|s| s.parse::<f32>().ok())
             {
                 Some(t) => t,
-                // No clock in the file, so the rows are the clock. Ten a
-                // second is what a stock logger writes and is close enough
-                // that a log with no time reads at about the right speed.
-                None => (n - first_row) as f32 / 10.0,
+                // No clock in the file, so the rows are the clock.
+                None => (n - first_row) as f32 / ROWS_PER_SECOND,
             };
             times_s.push(t);
             for (col, _, scale) in &wanted {
                 let raw = f
                     .get(*col)
                     .and_then(|s| s.parse::<f32>().ok())
-                    .map_or(0, |v| (v * scale).round() as i32);
+                    .map(|v| (v * scale).round() as i32);
                 cols.entry(*col).or_default().push(raw);
             }
         }
         if times_s.len() < 2 {
             return Err(format!("{name} has a header but no rows under it"));
         }
-        // A log whose clock runs backwards or restarts is not one this can
-        // seek in, and a silent sort would put the samples in an order the
-        // car was never in.
+        // Refused rather than sorted: a sort would put the samples in an
+        // order the car was never in.
         if times_s.windows(2).any(|w| w[1] < w[0]) {
             return Err(format!("{name}: its clock goes backwards"));
         }
@@ -241,7 +221,10 @@ impl Log {
 
         let channels = wanted
             .iter()
-            .filter_map(|(col, id, _)| cols.remove(col).map(|raw| Channel { id: *id, raw }))
+            .filter_map(|(col, id, _)| {
+                let raw = held(&cols.remove(col)?);
+                Some(Channel { id: *id, raw })
+            })
             .collect();
         Ok(Log {
             name: name.to_string(),
@@ -249,16 +232,23 @@ impl Log {
             channels,
             filled,
             skipped,
+            built_in: false,
         })
     }
 }
 
-/// One channel's worth of already-scaled samples.
-fn alloc_channel(id: u16, raw: &[u16]) -> Vec<Channel> {
-    vec![Channel {
-        id,
-        raw: raw.iter().map(|v| i32::from(*v)).collect(),
-    }]
+/// A column with its gaps closed: a missing cell holds the sample before it,
+/// and one before the first sample takes that first sample. A logger that
+/// dropped a cell did not see the engine stop.
+fn held(cells: &[Option<i32>]) -> Vec<i32> {
+    let mut last = cells.iter().flatten().next().copied().unwrap_or(0);
+    cells
+        .iter()
+        .map(|cell| {
+            last = cell.unwrap_or(last);
+            last
+        })
+        .collect()
 }
 
 /// Whether a field parses as a number.
@@ -275,11 +265,8 @@ fn key(s: &str) -> String {
         .collect()
 }
 
-/// The gauge a log column feeds, if this build knows one.
-///
-/// The gauge table's own names first, so a log exported from this system
-/// round-trips, then the names the common loggers use. Anything else is left
-/// for the caller to report as skipped.
+/// The gauge a log column feeds, if this build knows one: the gauge table's
+/// own names first, then the names the common loggers use.
 fn gauge_for(head: &str) -> Option<&'static cogware_can::GaugeData> {
     let k = key(head);
     if let Some(g) = cogware_can::ALL_GAUGES.iter().find(|g| key(g.name) == k) {
@@ -320,6 +307,35 @@ s\trpm\t%\tC\tAFR\t-\n\
 0.000\t850\t2.1\t78\t14.7\t3\n\
 0.100\t1200\t18.0\t79\t13.2\t3\n\
 0.200\t2400\t55.5\t80\t12.6\t3\n";
+
+    #[test]
+    fn a_blank_cell_holds_the_last_reading_rather_than_reading_zero() {
+        let log = Log::parse(
+            "gaps.csv",
+            // The last row only gives the log somewhere to end: a moment at the
+            // very end wraps to the start.
+            "Time,RPM,CLT\n0.0,,80\n0.1,1200,\n0.2,,\n0.3,2400,82\n0.4,2400,82\n",
+        )
+        .unwrap();
+        let id = |name: &str| gauge_for(name).unwrap().id;
+        let column = |name: &str| -> Vec<i32> {
+            [0.0, 0.1, 0.2, 0.3]
+                .iter()
+                .map(|t| log.at(*t).iter().find(|(i, _)| *i == id(name)).unwrap().1)
+                .collect()
+        };
+        let rpm = gauge_for("RPM").unwrap().unit.scale;
+        let clt = gauge_for("CLT").unwrap().unit.scale;
+        assert_eq!(column("RPM"), [1200, 1200, 1200, 2400].map(|v| v * rpm));
+        assert_eq!(column("CLT"), [80, 80, 80, 82].map(|v| v * clt));
+    }
+
+    #[test]
+    fn a_file_named_like_the_sample_drive_is_still_somebody_s_own_log() {
+        let log = Log::parse("US06_run.csv", "Time,RPM\n0.0,900\n0.1,950\n").unwrap();
+        assert!(!log.is_built_in());
+        assert!(Log::us06().is_built_in());
+    }
 
     #[test]
     fn a_tab_separated_log_reads_its_channels_and_says_what_it_skipped() {

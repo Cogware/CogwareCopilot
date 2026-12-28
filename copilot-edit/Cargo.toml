@@ -22,6 +22,9 @@ eframe = { version = "0.29", default-features = false, features = [
 ] }
 egui = "0.29"
 rfd = "0.15"
+# Cuts a label's atlas from a TrueType file, with the same code the command
+# line converter runs, so the two cannot disagree about a pixel.
+fontconv = { path = "../tools/fontconv" }
 # Implements the critical section the gauge table's cells are guarded by.
 critical-section = { version = "1", features = ["std"] }
 

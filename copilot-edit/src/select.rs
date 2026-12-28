@@ -15,7 +15,7 @@ use copilot::widget::{NodeId, ROOT, Tree};
 use copilot::{Point, Rect};
 
 use crate::canvas::Gesture;
-use crate::ops::doc_path;
+use crate::ops::{doc_path, node_at};
 use crate::{App, place, rect_text};
 
 impl App {
@@ -149,9 +149,9 @@ impl App {
     }
 
     /// Give each of `edits` its rect, as one undo step.
-    fn edit_rects(&mut self, edits: Vec<(NodeId, Rect)>) {
+    pub(crate) fn edit_rects(&mut self, edits: Vec<(NodeId, Rect)>) {
         if edits.is_empty() {
-            self.status = "select a widget first".into();
+            self.status = "Select a widget first".into();
             return;
         }
         let id = egui::Id::new("edit rects");
@@ -161,11 +161,8 @@ impl App {
         self.gesture = None;
     }
 
-    /// Shift the selection by whole pixels.
-    ///
-    /// The keyboard is the only way to place something one pixel over: at any
-    /// preview scale below 1:1 a mouse cannot address a single scene pixel,
-    /// and at any scale snapping will pull the drag to a line instead.
+    /// Shift the selection by whole scene pixels, which a mouse cannot
+    /// address at any preview scale below 1:1.
     pub(crate) fn nudge(&mut self, dx: i32, dy: i32) {
         let Some(tree) = self.preview.tree.as_ref() else {
             return;
@@ -207,7 +204,7 @@ impl App {
             })
             .collect();
         if edits.is_empty() && self.selected.is_some() {
-            self.status = "the root has nothing to be placed inside".into();
+            self.status = "The root has nothing to be placed inside".into();
             return;
         }
         self.edit_rects(edits);
@@ -216,11 +213,9 @@ impl App {
     /// The selection as document paths, outermost first, with anything that
     /// sits inside another selected widget left out.
     ///
-    /// A widget inside a selected panel is deleted or copied with the panel;
-    /// doing it a second time on its own would remove it twice or copy it
-    /// twice. The document root, whose path is empty, is left out too: it
-    /// has no siblings to be copied beside and cannot be deleted.
-    fn top_paths(&self) -> Vec<Vec<usize>> {
+    /// A widget inside a selected panel is deleted or copied with the panel.
+    /// The document root is left out too: it cannot be deleted or copied.
+    pub(crate) fn top_paths(&self) -> Vec<Vec<usize>> {
         let Some(tree) = self.preview.tree.as_ref() else {
             return Vec::new();
         };
@@ -240,7 +235,7 @@ impl App {
     pub(crate) fn delete_selected(&mut self) {
         let mut paths = self.top_paths();
         if paths.is_empty() {
-            self.status = "select a widget first (the document root cannot be deleted)".into();
+            self.status = "Select a widget first (the document root cannot be deleted)".into();
             return;
         }
         // Last first: removing an element renumbers everything after it in
@@ -256,7 +251,7 @@ impl App {
             }
         }
         if count == 0 {
-            self.status = "could not delete that widget".into();
+            self.status = "Could not delete that widget".into();
             return;
         }
         self.text = text;
@@ -265,34 +260,36 @@ impl App {
         self.select(None);
         self.dirty = true;
         self.reload();
-        self.status = format!("deleted {count}");
+        self.status = format!("Deleted {count}");
     }
 
-    /// Copy each selected widget and drop the copy in beside it.
+    /// Copy each selected widget, drop the copy in after it and select the
+    /// copies. `in_place` leaves a copy exactly over its original, for a
+    /// backing or an underline; otherwise it lands a step down and right,
+    /// where it can be seen and taken hold of.
     ///
-    /// The copy is the widget's own source text, so one with children brings
-    /// its whole subtree and, more to the point, brings its comments.
-    /// Rebuilding it from the parsed tree would hand back something that
-    /// renders identically and reads like a stranger wrote it.
-    pub(crate) fn duplicate_selected(&mut self) {
+    /// The copy is the widget's own source text, so it brings its subtree
+    /// and its comments.
+    pub(crate) fn duplicate_selected(&mut self, in_place: bool) {
         let mut paths = self.top_paths();
         if paths.is_empty() {
-            self.status = "select a widget first (the document root has no siblings)".into();
+            self.status = "Select a widget first (the whole scene cannot be duplicated)".into();
             return;
         }
-        paths.reverse();
+        paths.sort();
+        let step = if in_place { 0 } else { self.grid.max(10) };
         self.checkpoint();
         let mut text = self.text.clone();
-        let mut count = 0;
-        for p in &paths {
+        let mut copies = Vec::new();
+        // Last first, so a copy never shifts an original still to be read.
+        for p in paths.iter().rev() {
             let Some((last, parents)) = p.split_last() else {
                 continue;
             };
-            let elem = doc_path(p);
-            let Some(span) = copilot::scene::locate(&text, &elem) else {
-                continue;
-            };
-            let Some(copy) = text.get(span.start..span.end).map(str::to_owned) else {
+            let Some(copy) = copilot::scene::locate(&text, &doc_path(p))
+                .and_then(|span| text.get(span.start..span.end))
+                .map(|copy| shifted(copy, step))
+            else {
                 continue;
             };
             let mut slot = doc_path(parents);
@@ -302,18 +299,40 @@ impl App {
             // front would come back on top of whatever it was sitting behind.
             if let Some(t) = copilot::scene::insert(&text, &slot, last + 1, &copy) {
                 text = t;
-                count += 1;
+                // Each copy made earlier in the same parent has pushed this
+                // one a place further along.
+                let before = paths
+                    .iter()
+                    .filter(|q| {
+                        q.split_last()
+                            .is_some_and(|(i, up)| up == parents && i < last)
+                    })
+                    .count();
+                let mut at = parents.to_vec();
+                at.push(last + 1 + before);
+                copies.push(at);
             }
         }
-        if count == 0 {
-            self.status = "could not duplicate that widget".into();
+        if copies.is_empty() {
+            self.status = "Could not duplicate that widget".into();
             return;
         }
         self.text = text;
-        self.select(None);
         self.dirty = true;
         self.reload();
-        self.status = format!("duplicated {count}");
+        let ids = self
+            .preview
+            .tree
+            .as_ref()
+            .map(|t| copies.iter().rev().filter_map(|p| node_at(t, p)).collect())
+            .unwrap_or_default();
+        self.select_many(ids);
+        self.status = match (copies.len(), in_place) {
+            (1, true) => "Duplicated, exactly over the original".into(),
+            (n, true) => format!("Duplicated {n}, exactly over the originals"),
+            (1, false) => "Duplicated".into(),
+            (n, false) => format!("Duplicated {n}"),
+        };
     }
 }
 
@@ -347,16 +366,13 @@ pub(crate) fn span(a: Point, b: Point) -> Rect {
 /// The widgets a rubber band over `area` picks: every visible leaf it
 /// touches, and every panel it wholly encloses, outermost only.
 ///
-/// Touching is enough for a leaf, because dragging a band right across a
-/// row of gauges to take all of them is the whole point of a band. It is
-/// not enough for a panel: a band that only has to touch one grabs the panel
-/// behind everything, and moving what was meant then moves the whole scene.
-/// A panel not enclosed is looked inside instead. Outermost only, because a
-/// panel that is enclosed brings its children with it, and selecting them
-/// too would move them twice.
+/// Touching is not enough for a panel, or every band would grab the panel
+/// behind what was meant; one not enclosed is looked inside instead.
 pub(crate) fn enclosed(tree: &Tree, area: Rect) -> Vec<NodeId> {
+    /// Deeper than any scene nests; a bound on the recursion, not a format limit.
+    const MAX_DEPTH: u32 = 64;
     fn walk(tree: &Tree, id: NodeId, area: Rect, out: &mut Vec<NodeId>, depth: u32) {
-        if depth > 64 {
+        if depth > MAX_DEPTH {
             return;
         }
         let Some(node) = tree.get(id) else { return };
@@ -407,7 +423,23 @@ impl App {
             .filter(|&p| p != ROOT);
         match parent {
             Some(p) => self.select(Some(p)),
-            None => self.status = "nothing above it to select".into(),
+            None => self.status = "Nothing above it to select".into(),
         }
     }
+}
+
+/// One widget's text with its box moved `step` pixels down and right.
+fn shifted(widget: &str, step: i32) -> String {
+    let moved = (|| {
+        let value = copilot::scene::parse(widget).ok()?;
+        let rect = value.get("rect")?.as_array()?;
+        let n: Vec<i64> = rect
+            .iter()
+            .filter_map(copilot::scene::Value::as_i64)
+            .collect();
+        let [x, y, w, h] = n[..] else { return None };
+        let (x, y) = (x + i64::from(step), y + i64::from(step));
+        copilot::scene::edit::set(widget, &[], "rect", &format!("[{x}, {y}, {w}, {h}]"))
+    })();
+    moved.unwrap_or_else(|| widget.to_string())
 }

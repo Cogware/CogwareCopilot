@@ -4,7 +4,7 @@
 use super::test_support::{Fixture, TestApp};
 use super::*;
 use copilot::cogware_can::indicators::Indicator;
-use copilot::gpio::{Dir, Level, Pin, PinError, Pull, What};
+use copilot::gpio::{Dir, Level, Pin, Pull, What};
 
 /// A rig on disk with one display, in a directory of its own.
 pub(super) fn rig_on_disk(tag: &str) -> Fixture {
@@ -216,10 +216,11 @@ fn a_button_pin_round_trips_through_the_rig() {
     assert!(d.complete());
     a.set_pin(0, &d).expect("must write");
     let pins = pins_of(&a);
-    assert!(matches!(
-        pins.get(5).map(Pin::what),
-        Some(What::Press(copilot::scene::Action::Menu { .. }))
-    ));
+    let Some(What::Press(copilot::scene::Action::Menu { menu, .. })) = pins.get(5).map(Pin::what)
+    else {
+        panic!("pin 5 is not a menu button: {:?}", pins.get(5));
+    };
+    assert_eq!(menu, "display");
 }
 
 #[test]
@@ -267,6 +268,14 @@ fn a_splice_the_rig_parser_refuses_leaves_the_file_as_it_was() {
     assert!(err.contains("known indicator"), "{err}");
     let after = std::fs::read_to_string(&a.rig.as_ref().unwrap().path).expect("read");
     assert_eq!(before, after);
-    // And the reason survives, so the dialog can say which lamp.
-    assert!(format!("{:?}", PinError::UnknownIndicator("WARP_CORE".into())).contains("WARP_CORE"));
+
+    // A draft that is whole in itself and wrong for this display: only the
+    // rig parser knows the board has eight pins.
+    let past = lamp(9, "ABS");
+    assert!(past.complete());
+    let err = a.set_pin(0, &past).expect_err("there is no ninth pin");
+    assert!(err.contains('9'), "{err}");
+    let after = std::fs::read_to_string(&a.rig.as_ref().unwrap().path).expect("read");
+    assert_eq!(before, after);
+    assert_eq!(a.rig.as_ref().unwrap().text, before, "the open rig changed");
 }

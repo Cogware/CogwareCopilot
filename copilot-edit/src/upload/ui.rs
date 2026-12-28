@@ -9,18 +9,34 @@ use super::{Error, Push, State, Transport};
 
 pub use super::monitor::{LinkState, Monitor};
 
+/// The colour of a warning or a failure in the upload dialogs.
 pub(super) const WARN: egui::Color32 = egui::Color32::from_rgb(255, 176, 64);
 
+/// How often an active upload is stepped: once a display frame.
+const STEP_EVERY: Duration = Duration::from_millis(16);
+
+const ONE_CONNECTION: &str = "Disconnect in Connections before uploading. The controller accepts \
+    one connection at a time.";
+const NOTHING_TO_SEND: &str = "The document is empty or has errors. Fix the errors shown in the \
+    editor before uploading.";
+
+/// A push and the link it is running over.
 struct Work {
     link: Box<dyn Transport>,
     push: Push,
 }
 
+/// What the upload window is in the middle of.
 enum Doing {
+    /// Choosing a link and a destination.
     Asking,
+    /// Opening the link, with the push that will run over it.
     Connecting(Connecting, Box<Push>),
+    /// Sending.
     Working(Box<Work>),
+    /// Waiting for the controller to confirm an abandoned push.
     Cancelling(Box<Cancel>),
+    /// Finished, with what to tell the user.
     Said(Result<String, Error>),
 }
 
@@ -34,6 +50,7 @@ pub struct Uploader {
     destinations: super::destination::Choices,
     rig: bool,
     doing: Doing,
+    recovery: super::recover::Recovery,
 }
 
 impl Default for Uploader {
@@ -47,11 +64,14 @@ impl Default for Uploader {
             destinations: super::destination::Choices::default(),
             rig: false,
             doing: Doing::Asking,
+            recovery: Default::default(),
         }
     }
 }
 
 impl Uploader {
+    /// Point the window at a document's display and mode, unless a transfer
+    /// is already bound for somewhere.
     pub(super) fn configure_destination(
         &mut self,
         node: Option<u8>,
@@ -90,14 +110,14 @@ impl Uploader {
     /// Describe active upload work for the editor's persistent status bar.
     pub fn activity(&self) -> Option<String> {
         match &self.doing {
-            Doing::Connecting(pending, _) => Some(format!("Connecting to {}...", pending.label)),
+            Doing::Connecting(pending, _) => Some(format!("Connecting to {}…", pending.label)),
             Doing::Working(work) => Some(format!(
                 "Uploading to display 0x{:02X}: {}%",
                 self.node,
                 work.push.percent(),
             )),
-            Doing::Cancelling(_) => Some("Cancelling upload...".into()),
-            _ if self.connection.busy() => Some("Searching for Bluetooth devices...".into()),
+            Doing::Cancelling(_) => Some("Cancelling upload…".into()),
+            _ if self.connection.busy() => Some("Searching for Bluetooth devices…".into()),
             _ => None,
         }
     }
@@ -114,14 +134,23 @@ impl Uploader {
         {
             let Doing::Connecting(_, push) = std::mem::replace(&mut self.doing, Doing::Asking)
             else {
-                unreachable!()
+                unreachable!("matched as connecting two lines above")
             };
             self.doing = match result {
                 Ok(link) => {
                     self.started = Instant::now();
                     Doing::Working(Box::new(Work { link, push: *push }))
                 }
-                Err(error) => Doing::Said(Err(error)),
+                // On the way back to a push the car still holds, a refused
+                // dial is the car not having let go of the old connection yet.
+                Err(error) => match self
+                    .recovery
+                    .after_dial()
+                    .then(|| self.connection.connect())
+                {
+                    Some(Ok(pending)) => Doing::Connecting(pending, push),
+                    _ => Doing::Said(Err(error)),
+                },
             };
         }
         let finished = match &mut self.doing {
@@ -144,6 +173,14 @@ impl Uploader {
             },
             _ => None,
         };
+        if let Some(Err(error)) = &finished
+            && let Doing::Working(work) = &self.doing
+            && self.recovery.after_push(error, work.push.percent())
+            && let Ok(pending) = self.connection.connect()
+        {
+            self.doing = Doing::Connecting(pending, Box::new(work.push.again()));
+            return;
+        }
         if let Some(result) = finished {
             if result.is_err() {
                 self.open = true;
@@ -168,11 +205,11 @@ impl Uploader {
         &mut self,
         ctx: &egui::Context,
         monitor_busy: bool,
-        bytes: impl FnOnce(bool) -> Option<Vec<u8>>,
+        bytes: impl FnOnce(bool) -> Option<(Vec<u8>, Vec<super::Font>)>,
     ) {
         self.advance();
         if self.busy() {
-            ctx.request_repaint_after(Duration::from_millis(16));
+            ctx.request_repaint_after(STEP_EVERY);
         }
         if !self.open {
             return;
@@ -194,15 +231,18 @@ impl Uploader {
         &mut self,
         ui: &mut egui::Ui,
         monitor_busy: bool,
-        bytes: impl FnOnce(bool) -> Option<Vec<u8>>,
+        bytes: impl FnOnce(bool) -> Option<(Vec<u8>, Vec<super::Font>)>,
     ) {
         match &self.doing {
             Doing::Asking => self.ask(ui, monitor_busy, bytes),
             Doing::Connecting(pending, _) => {
                 ui.horizontal(|ui| {
                     ui.spinner();
-                    ui.label(format!("Connecting to {}...", pending.label));
+                    ui.label(format!("Connecting to {}…", pending.label));
                 });
+                if let Some(note) = self.recovery.note() {
+                    ui.small(note);
+                }
                 ui.small(format!(
                     "Elapsed: {} s. You can keep editing.",
                     pending.started.elapsed().as_secs()
@@ -233,7 +273,7 @@ impl Uploader {
             Doing::Cancelling(_) => {
                 ui.horizontal(|ui| {
                     ui.spinner();
-                    ui.label("Cancelling upload...");
+                    ui.label("Cancelling upload…");
                 });
                 ui.small("Waiting for the controller to release the transfer.");
             }
@@ -267,7 +307,7 @@ impl Uploader {
         &mut self,
         ui: &mut egui::Ui,
         monitor_busy: bool,
-        bytes: impl FnOnce(bool) -> Option<Vec<u8>>,
+        bytes: impl FnOnce(bool) -> Option<(Vec<u8>, Vec<super::Font>)>,
     ) {
         ui.heading(if self.rig {
             "Upload rig definition"
@@ -275,7 +315,7 @@ impl Uploader {
             "Upload current scene"
         });
         if monitor_busy {
-            ui.colored_label(WARN, "Disconnect in Connections before uploading. The controller accepts one connection at a time.");
+            ui.colored_label(WARN, ONE_CONNECTION);
         }
         ui.add_enabled_ui(!monitor_busy, |ui| {
             self.connection.show(ui);
@@ -287,23 +327,37 @@ impl Uploader {
                     ui.selectable_value(&mut self.rig, true, "Rig definition");
                 });
             }
-            super::destination::show(ui, &mut self.node, &mut self.slot, self.rig, &self.destinations);
+            super::destination::show(
+                ui,
+                &mut self.node,
+                &mut self.slot,
+                self.rig,
+                &self.destinations,
+            );
             ui.separator();
-            if ui.add_enabled(self.connection.ready() && super::destination::valid(self.node, self.slot, self.rig), egui::Button::new(
-                if self.rig { "Upload rig" } else { "Upload scene" }
-            )).clicked() {
-                let Some(image) = bytes(self.rig) else {
-                    self.doing = Doing::Said(Err(Error::Link(
-                        "The document is empty or has errors. Fix the errors shown in the editor before uploading.".into(),
-                    )));
+            let ready = self.connection.ready()
+                && super::destination::valid(self.node, self.slot, self.rig);
+            let send = egui::Button::new(if self.rig {
+                "Upload rig"
+            } else {
+                "Upload scene"
+            });
+            if ui.add_enabled(ready, send).clicked() {
+                let Some((image, fonts)) = bytes(self.rig) else {
+                    self.doing = Doing::Said(Err(Error::Link(NOTHING_TO_SEND.into())));
                     return;
                 };
-                let kind = if self.rig { cogware_can::xfer::kind::RIG } else { cogware_can::xfer::kind::SCENE };
-                let push = Push::new(self.node, kind, if self.rig { 0 } else { self.slot }, image);
-                match self.connection.connect() {
-                    Ok(pending) => self.doing = Doing::Connecting(pending, Box::new(push)),
-                    Err(error) => self.doing = Doing::Said(Err(error)),
-                }
+                let (kind, slot) = if self.rig {
+                    (cogware_can::xfer::kind::RIG, 0)
+                } else {
+                    (cogware_can::xfer::kind::SCENE, self.slot)
+                };
+                let push = Push::new(self.node, kind, slot, image).with_fonts(fonts);
+                self.recovery = Default::default();
+                self.doing = match self.connection.connect() {
+                    Ok(pending) => Doing::Connecting(pending, Box::new(push)),
+                    Err(error) => Doing::Said(Err(error)),
+                };
             }
         });
     }
@@ -322,7 +376,7 @@ mod tests {
             Some("Uploading to display 0x02: 0%")
         );
         uploader.cancel();
-        assert_eq!(uploader.activity().as_deref(), Some("Cancelling upload..."));
+        assert_eq!(uploader.activity().as_deref(), Some("Cancelling upload…"));
     }
 
     #[test]

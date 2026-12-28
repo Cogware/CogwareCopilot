@@ -5,10 +5,16 @@ use std::path::PathBuf;
 
 use crate::{App, Driver, Pane, newdoc::NewDoc};
 
+/// Something that replaces the document's text, and so waits on a decision
+/// about unsaved work.
 pub(crate) enum Action {
+    /// Start the scene the new-document dialog described.
     New(NewDoc),
+    /// Open a scene or rig from disk.
     Open(PathBuf),
+    /// Open the built-in example at this index.
     Example(usize),
+    /// Rewrite the source layout, which drops its comments.
     Reformat,
 }
 
@@ -49,9 +55,11 @@ impl App {
             || self.asking_close
             || self.switching.is_some()
             || self.new_doc.is_some()
+            || self.new_rig.is_some()
             || self.resize_to.is_some()
     }
 
+    /// Do `action` now, or ask first if it would lose work or comments.
     pub(crate) fn request_document(&mut self, action: Action) {
         if matches!(action, Action::Reformat) || self.unsaved() > 0 {
             self.pending_action = Some(action);
@@ -60,6 +68,7 @@ impl App {
         }
     }
 
+    /// Ask which scene or rig to open.
     pub(crate) fn choose_document(&mut self) {
         if let Some(path) = rfd::FileDialog::new()
             .add_filter("Scenes and rigs", &["scene", "json", "rig"])
@@ -98,10 +107,7 @@ impl App {
         let text = match std::fs::read_to_string(&path) {
             Ok(text) => text,
             Err(error) => {
-                self.status = format!(
-                    "Could not open {}: {error}. Your current document is unchanged.",
-                    path.display()
-                );
+                self.status = format!("Could not open {}: {error}.", path.display());
                 return;
             }
         };
@@ -137,6 +143,7 @@ impl App {
         }
     }
 
+    /// The Save, Discard or Cancel question for a pending [`Action`].
     pub(crate) fn document_prompt(&mut self, ctx: &egui::Context) {
         let Some(action) = &self.pending_action else {
             return;
@@ -203,6 +210,7 @@ impl App {
         }
     }
 
+    /// The window title: the file's name, starred while anything is unsaved.
     pub(crate) fn document_title(&self) -> String {
         let name = self
             .path

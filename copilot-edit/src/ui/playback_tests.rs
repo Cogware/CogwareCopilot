@@ -92,7 +92,7 @@ fn fill_button_populates_paused_values_without_clamping_or_editing_the_document(
     let ctx = egui::Context::default();
     let mut app = app();
     let text = app.text.clone();
-    click(&mut app, &ctx, false, "Fill preview values");
+    click(&mut app, &ctx, false, "Fill");
     assert!(app.driver.enabled);
     assert!(!app.driver.driving && !app.driver.sweep && !app.driver.to_car);
     assert!(app.driver.gauges["RPM"].value > 500.0);
@@ -160,7 +160,7 @@ fn restoring_authored_values_stops_the_simulator_from_overwriting_them() {
     app.driver.enabled = true;
     app.driver.driving = true;
     app.driver.tick(1_000_000);
-    click(&mut app, &ctx, false, "Reset preview values");
+    click(&mut app, &ctx, false, "Reset");
     assert!(!app.driver.driving && !app.driver.sweep);
     let values = app.driver.gauges.clone();
     app.driver.tick(1_000_000);

@@ -376,7 +376,9 @@ fn a_stale_preview_explains_itself_and_cannot_edit_the_buffer() {
     let before = a.text.clone();
     let ctx = egui::Context::default();
     let out = frame(&mut a, &ctx, vec![]);
-    assert!(out.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.job.text.contains("Preview out of date"))));
+    assert!(out.shapes.iter().any(
+        |s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.job.text.contains("Source error"))
+    ));
     let origin = image_rect(&a, &out).min;
     let from = origin + egui::vec2(70.0, 80.0);
     drag(

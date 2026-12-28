@@ -5,8 +5,12 @@ use std::time::{Duration, Instant};
 
 use cogware_can::wire::{self, Report};
 
-use super::{Error, Push, Transport};
+use super::{Error, Push, REASON_CANCELLED, Transport};
 
+/// How long the controller has to confirm before the cancel is reported unconfirmed.
+const CONFIRM_WITHIN: Duration = Duration::from_secs(3);
+
+/// A push being abandoned, holding its link until the controller confirms.
 pub(super) struct Cancel {
     link: Box<dyn Transport>,
     push: Push,
@@ -17,6 +21,7 @@ pub(super) struct Cancel {
 }
 
 impl Cancel {
+    /// Take over the link of a push that is to be abandoned.
     pub fn new(link: Box<dyn Transport>, push: Push) -> Self {
         Self {
             link,
@@ -28,6 +33,8 @@ impl Cancel {
         }
     }
 
+    /// Offer the abort until the link takes it, then wait for the answer.
+    /// `Ok(Some(_))` is the outcome to show the user.
     pub fn step(&mut self) -> Result<Option<String>, Error> {
         self.link.poll(&mut self.incoming)?;
         if !self.queued {
@@ -43,7 +50,7 @@ impl Cancel {
             let Some(report) = Report::decode(&self.decoder.payload()[..len]) else {
                 continue;
             };
-            if self.queued && report.finished() && report.reason == 0x83 {
+            if self.queued && report.finished() && report.reason == REASON_CANCELLED {
                 return Ok(Some("Upload cancelled.".into()));
             }
             if report.phase == wire::PHASE_DONE {
@@ -52,7 +59,7 @@ impl Cancel {
                 ));
             }
         }
-        if self.started.elapsed() >= Duration::from_secs(3) {
+        if self.started.elapsed() >= CONFIRM_WITHIN {
             return Err(Error::Link(
                 "Upload stopped locally, but the controller did not confirm cancellation. Wait for the display to leave update mode before trying again.".into(),
             ));
@@ -110,7 +117,7 @@ mod tests {
     #[test]
     fn the_controllers_abort_report_confirms_cancellation() {
         let mut link = super::super::tests_support::Fake::default();
-        link.report(wire::PHASE_FAILED, 0x83, 100, 0);
+        link.report(wire::PHASE_FAILED, REASON_CANCELLED, 100, 0);
         let mut cancel = Cancel::new(Box::new(link), Push::new(2, 1, 0, vec![7; 100]));
         assert_eq!(cancel.step(), Ok(Some("Upload cancelled.".into())));
     }

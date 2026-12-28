@@ -2,19 +2,19 @@
 # LVGL, but no_std-first and with the rendering backend left as a seam rather
 # than a bundled driver.
 #
-# The workspace is three crates with a deliberate dependency direction:
+# The workspace is four crates with a deliberate dependency direction:
 #
 #   copilot        #![no_std] + alloc.  Knows nothing about windows, files or
 #                  operating systems.  Draws into whatever implements `Surface`.
 #   copilot-sim    std.  Owns a window on Linux and Windows, implements
-#                  `Surface` over it, and feeds input back in.  This is the
-#                  only crate allowed to name an OS API.
+#                  `Surface` over it, and feeds input back in.
+#   copilot-edit   std.  The visual scene editor, and the link to a controller.
 #   fontconv       std, host-side build tool.  Converts a TTF into the bitmap
 #                  atlas format `copilot::font` consumes.  Never linked into a
 #                  target build.
 #
-# Nothing flows the other way: `copilot` does not depend on the simulator, so
-# a bare-metal consumer such as digidash pays for none of it.
+# Nothing flows the other way: `copilot` depends on none of the host crates,
+# so a bare-metal consumer such as digidash pays for none of them.
 
 [workspace]
 resolver = "3"
@@ -41,4 +41,4 @@ overflow-checks = true
 debug = "full"
 
 [patch."https://codeberg.org/Cogware/CogwareCan.git"]
-cogware-can = { path = "/home/ninja/CogwareCan/CogwareCan" }
+cogware-can = { path = "../CogwareCan/CogwareCan" }

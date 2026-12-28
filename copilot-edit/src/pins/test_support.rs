@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! Isolated project-local rig fixtures, removed when each test finishes.
+//! Isolated rig fixtures in the system's temporary directory, removed when each test finishes.
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -10,11 +10,11 @@ pub(crate) struct Fixture {
 }
 
 impl Fixture {
-    /// Allocate a per-test directory under the project's build output.
+    /// Allocate a per-test directory, outside the source tree so a test
+    /// that dies leaves nothing for version control to find.
     pub(crate) fn new(tag: &str) -> Self {
         static NEXT: AtomicU64 = AtomicU64::new(0);
-        let root = std::env::current_dir().unwrap().join("target");
-        std::fs::create_dir_all(&root).unwrap();
+        let root = std::env::temp_dir();
         let time = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()

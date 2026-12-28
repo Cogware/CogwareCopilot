@@ -79,6 +79,11 @@ fn threshold_preview_uses_current_playback_values_without_writing_global_gauges(
     app.driver.driving = true;
     app.driver.tick(1_000_000);
     let current = app.driver.gauges["RPM"].value;
+    assert!(current > 0.0, "playback never filled the slider: {current}");
+    assert!(
+        !copilot::cogware_can::RPM.is_set(),
+        "the preview wrote the live gauge table"
+    );
     let expected = if current > 5000.0 {
         crate::gpio_strip::Level::High
     } else {

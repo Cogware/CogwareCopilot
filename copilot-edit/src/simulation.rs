@@ -57,6 +57,12 @@ pub(crate) fn provenance(id: u16) -> Option<Provenance> {
     Some(channels::channel(Gauge::from_id(id)?).provenance())
 }
 
+/// The model's fixed step, in microseconds.
+const TICK_US: u128 = 10_000;
+
+/// Most steps one call takes; a longer gap is covered by coarser steps.
+const MAX_STEPS: u128 = 4000;
+
 /// Independent deterministic engine state; never writes to the global gauge table.
 #[derive(Debug)]
 pub(crate) struct Engine {
@@ -95,13 +101,11 @@ impl Engine {
         self.scenario = scenario;
     }
 
-    /// Advance elapsed microseconds with fresh optional canonical recorded samples.
+    /// Advance by `delta_us` microseconds, with the recorded samples for this
+    /// moment winning over the model wherever they exist.
     ///
-    /// Recorded TPS takes precedence over pedal for engine load; recorded RPM and
-    /// VSS both win over the drivetrain, with gear inferred only when absent.
-    /// First recorded snapshots initialise history immediately, even below one tick.
-    /// Fixed 10 ms ticks make normal frame partitions identical; gaps over 40 s
-    /// use at most 4000 coarser ticks, preserving elapsed time without a catch-up loop.
+    /// Fixed 10 ms steps make the result independent of how frames divide
+    /// the time; a gap too long for [`MAX_STEPS`] is covered by coarser steps.
     pub(crate) fn advance(&mut self, delta_us: u64, measured: &[(u16, i32)]) {
         if delta_us == 0 {
             return;
@@ -129,9 +133,9 @@ impl Engine {
         self.state.seed_recorded(&next, &self.measured);
         self.measured = next;
         let total = u128::from(delta_us) + u128::from(self.remainder_us);
-        let ticks = total / 10_000;
-        self.remainder_us = (total % 10_000) as u64;
-        let steps = ticks.min(4000) as usize;
+        let ticks = total / TICK_US;
+        self.remainder_us = (total % TICK_US) as u64;
+        let steps = ticks.min(MAX_STEPS) as usize;
         if steps == 0 {
             return;
         }
@@ -159,6 +163,8 @@ impl Engine {
     }
 }
 
+/// A physical value as the raw integer its gauge carries, clamped to the wire
+/// type and kept off the no-data sentinel.
 fn encode(gauge: &GaugeData, physical: f64) -> i32 {
     let (low, high) = match gauge.wire {
         Wire::U8 => (0, u8::MAX as i32),

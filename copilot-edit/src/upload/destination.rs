@@ -1,16 +1,25 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Offer rig names alongside protocol addresses instead of making users memorise them.
 
+/// The highest display address on the bus; the controller itself is 0.
+const MAX_NODE: u8 = 0x0f;
+
+/// The highest scene mode slot a display has.
+const MAX_SLOT: u8 = 7;
+
+/// The open rig's displays and modes, by name; empty for a lone scene.
 #[derive(Default)]
 pub(super) struct Choices {
     pub displays: Vec<(String, u8)>,
     pub modes: Vec<String>,
 }
 
+/// Whether `node` is a display and, for a scene, `slot` one of its modes.
 pub(super) fn valid(node: u8, slot: u8, rig: bool) -> bool {
-    (1..=0x0f).contains(&node) && (rig || slot <= 7)
+    (1..=MAX_NODE).contains(&node) && (rig || slot <= MAX_SLOT)
 }
 
+/// Draw the display and mode pickers, by name where a rig supplies names.
 pub(super) fn show(ui: &mut egui::Ui, node: &mut u8, slot: &mut u8, rig: bool, choices: &Choices) {
     if !choices.displays.is_empty() {
         let selected = choices
@@ -47,7 +56,7 @@ pub(super) fn show(ui: &mut egui::Ui, node: &mut u8, slot: &mut u8, rig: bool, c
         if choices.modes.is_empty() {
             ui.horizontal(|ui| {
                 ui.label("Mode slot");
-                ui.add(egui::DragValue::new(slot).range(0..=7))
+                ui.add(egui::DragValue::new(slot).range(0..=MAX_SLOT))
                     .on_hover_text("0 is the first mode, 1 the second, and so on.");
             });
         } else {
@@ -69,7 +78,10 @@ pub(super) fn show(ui: &mut egui::Ui, node: &mut u8, slot: &mut u8, rig: bool, c
                     });
             });
         }
-        ui.small("This replaces the scene in the selected display and mode.");
+        ui.small(
+            "This replaces the scene in the selected display and mode. Fonts the scene lists \
+             go with it, unless the display already has them.",
+        );
     } else {
         ui.small("This sends the rig definition only. Scene files and assets are not included.");
     }
@@ -82,6 +94,7 @@ pub(super) fn show(ui: &mut egui::Ui, node: &mut u8, slot: &mut u8, rig: bool, c
 }
 
 impl crate::App {
+    /// Open the upload window aimed at the document being edited.
     pub(crate) fn open_upload(&mut self) {
         let (node, slot, displays, modes) = match &self.rig {
             Some(rig) => (

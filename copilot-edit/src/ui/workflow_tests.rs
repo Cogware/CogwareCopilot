@@ -116,7 +116,7 @@ fn escape_cancels_a_document_replacement_without_discarding_work() {
 }
 
 #[test]
-fn menus_separate_document_view_and_preview_controls() {
+fn the_menu_bar_and_the_tool_row_carry_every_top_level_action() {
     let mut app = App::new(None, &[]);
     let ctx = egui::Context::default();
     let input = egui::RawInput {
@@ -137,15 +137,7 @@ fn menus_separate_document_view_and_preview_controls() {
         })
         .collect();
     for label in [
-        "File",
-        "Edit",
-        "Add widget",
-        "View",
-        "Help",
-        "Canvas",
-        "Preview",
-        "Save",
-        "Undo",
+        "File", "Edit", "Add", "Arrange", "View", "Cluster", "Help", "Fit", "Preview", "Undo",
     ] {
         assert!(texts.contains(&label), "Missing {label}");
     }

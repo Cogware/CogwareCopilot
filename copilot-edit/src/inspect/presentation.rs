@@ -5,203 +5,139 @@ use copilot::widget::Kind;
 
 /// A field's visible name, explanation and numeric suffix.
 pub(crate) fn field(kind: &Kind, key: &str) -> (&'static str, &'static str, &'static str) {
+    if let Some(found) = super::mech::field(kind, key)
+        .or_else(|| super::lamp::field(kind, key))
+        .or_else(|| super::rule::field(kind, key))
+        .or_else(|| super::drawn::field(kind, key))
+    {
+        return found;
+    }
     match key {
-        "background" => (
-            "Background colour",
-            "The colour behind this widget and its children.",
-            "",
-        ),
-        "color" => (
-            "Colour",
-            "The main drawing colour. Alpha controls opacity.",
-            "",
-        ),
-        "selected" => ("Selected item", "Colour of the highlighted menu item.", ""),
-        "editing" => (
-            "Item being edited",
-            "Colour while a menu item's value is being changed.",
-            "",
-        ),
-        "menu" => (
-            "Menu name",
-            "The exact name of a menu defined in the rig.",
-            "",
-        ),
-        "text" => (
-            "Displayed text",
-            "Text drawn by the widget. A live reading or frame-rate measurement can replace it.",
-            "",
-        ),
-        "suffix" => (
-            "After the number",
-            "Text after the frame rate; include a leading space if wanted.",
-            "",
-        ),
-        "scale" => (
-            "Text size",
-            "Font magnification: 1 is the original size; whole numbers from 1 to 255.",
-            "×",
-        ),
-        "align" => (
-            "Horizontal alignment",
-            "Where the text sits across its rectangle.",
-            "",
-        ),
-        "valign" => (
-            "Vertical alignment",
-            "Where the text sits down its rectangle.",
-            "",
-        ),
-        "image" => (
-            "Image asset index",
-            "Index in the scene's images list. The first asset is 0; paths stay in the scene text.",
-            "",
-        ),
+        "background" => ("Fill colour", "", ""),
+        "color" if matches!(kind, Kind::SevenSeg { .. }) => ("Lit colour", "", ""),
+        "color" => ("Colour", "", ""),
+        "selected" => ("Selected item", "", ""),
+        "editing" => ("Item being edited", "", ""),
+        "slide" => ("Slide time", "0 cuts straight to the page.", "ms"),
+        "row" => ("Row height", "0 fits the text.", "px"),
+        "steppers" => ("Stepper buttons", "Show − and + beside each value.", ""),
+        "menu" => ("Menu", "A menu defined in the rig, by name.", ""),
+        "text" => ("Text", "Replaced by live data when a source is set.", ""),
+        "suffix" => ("Suffix", "", ""),
+        "scale" => ("Text size", "Whole multiples of the font's own size.", "×"),
+        "align" => ("Align", "", ""),
+        "valign" => ("Vertical align", "", ""),
+        "image" => ("Image", "Its place in the scene's images list, from 0.", ""),
         "anim" => (
-            "Animation asset index",
-            "Index in the scene's animations list. The first asset is 0; paths stay in the scene text.",
+            "Animation",
+            "Its place in the scene's animations list, from 0.",
             "",
         ),
-        "frame" => (
-            "Animation frame",
-            "Frame index, starting at 0. Pause playback to keep a frame on screen.",
-            "",
-        ),
-        "playing" => (
-            "Play animation",
-            "Advance frames using the animation's timing.",
-            "",
-        ),
-        "speed" => (
-            "Playback speed",
-            "1× is normal, 0.5× is half speed, 2× is double; negative plays backwards.",
-            "×",
-        ),
+        "frame" => ("Frame", "", ""),
+        "playing" => ("Playing", "", ""),
+        "speed" => ("Speed", "Negative plays backwards.", "×"),
         "value" => (
-            "Reading",
-            "Fraction of the scale: 0 is empty, 1 is full. A data binding replaces this value.",
+            "Value",
+            "Shown when no data is arriving. 0 is the bottom of the scale and 1 the top.",
             "",
         ),
-        "fill" => (
-            "Fill colour",
-            "The lit part of a gauge, or the area below a chart.",
-            "",
-        ),
+        "fill" => ("Lit colour", "", ""),
         "fill_to" => (
-            "Fill at full scale",
-            "End colour of the lit-cell gradient.",
+            "Lit colour at full scale",
+            "The lit cells shade towards this.",
             "",
         ),
-        "track" => (
-            "Unlit track colour",
-            "Colour of the unfilled part of the gauge.",
+        "track" => ("Unlit colour", "", ""),
+        "vertical" => ("Vertical", "", ""),
+        "start" => ("Start angle", "Degrees clockwise from twelve o'clock.", "°"),
+        "end" => ("End angle", "Less than the start runs anticlockwise.", "°"),
+        "thickness" if matches!(kind, Kind::SevenSeg { .. }) => ("Segment thickness", "", " px"),
+        "thickness" => ("Width", "", " px"),
+        "ghosts" => (
+            "Show unlit segments",
+            "The faint 8 behind every digit, and in a blank cell.",
             "",
         ),
-        "vertical" => (
-            "Vertical orientation",
-            "Use the height rather than the width of the rectangle.",
+        "backing" => (
+            "Digit block colour",
+            "A block behind each digit. Remove digit blocks takes it off again.",
             "",
         ),
-        "start" => (
-            "Start angle",
-            "Degrees clockwise from twelve o'clock. Negative angles are allowed.",
-            "°",
-        ),
-        "end" => (
-            "End angle",
-            "Degrees clockwise from twelve o'clock; below the start runs anticlockwise.",
-            "°",
-        ),
-        "thickness" => (
-            "Thickness",
-            "Thickness of the ring or digit strokes, in scene pixels.",
+        "backing_gap" => ("Gap between blocks", "", " px"),
+        "backing_radius" => ("Block corner radius", "0 keeps the blocks square.", " px"),
+        "pad" => (
+            "Digit inset",
+            "How far inside its cell, or its block, each digit is drawn.",
             " px",
         ),
-        "width" => (
-            "Stroke width",
-            "Width of the line, needle or tick, in scene pixels.",
+        "digit_width" => (
+            "Digit width",
+            "0 fits each digit to its cell, and a slant then narrows it. A width of its own is kept when the digit slants.",
             " px",
         ),
-        "hub" => (
-            "Centre hub radius",
-            "Radius of the circle over the needle pivot; 0 hides it.",
-            " px",
-        ),
-        "segments" => (
-            "Segments",
-            "Number of cells. On an arc, 0 draws a continuous ring.",
-            "",
-        ),
-        "gap" if matches!(kind, Kind::Arc { .. }) => (
+        "segment_gap" => (
             "Segment gap",
-            "Angular space between arc segments, in degrees.",
-            "°",
-        ),
-        "gap" => (
-            "Segment gap",
-            "Space between neighbouring cells, in scene pixels.",
+            "How far apart the ends of two segments that meet are drawn.",
             " px",
         ),
-        "cursor" => (
-            "Reading marker colour",
-            "Picking a colour enables the marker at the current reading.",
-            "",
-        ),
-        "cursor_size" if matches!(kind, Kind::Arc { .. }) => (
-            "Marker width",
-            "Width of the arc marker in degrees; 0 uses the default.",
+        "slant" => (
+            "Digit slant",
+            "Tips the digits inside their cells, up to 60 either way. Lean, under Layout, tips the whole readout.",
             "°",
         ),
-        "cursor_size" => (
-            "Marker cells",
-            "Number of cells covered by the marker, counting back from the reading. 0 and 1 both mark one cell.",
-            " cells",
-        ),
-        "lights" => (
-            "Lit cells",
-            "Choose accumulated fill, every cell, or only the current cell.",
+        "width" => ("Line width", "", " px"),
+        "hub" => ("Hub radius", "0 hides it.", " px"),
+        "segments" => ("Cells", "On an arc, 0 is a continuous ring.", ""),
+        "gap" if matches!(kind, Kind::Arc { .. }) => ("Cell gap", "", "°"),
+        "gap" => ("Cell gap", "", " px"),
+        "group" => (
+            "Cells in a group",
+            "Stands the cells in groups with a wider gap between them. 0 spaces them all alike.",
             "",
         ),
-        "ticks" => (
-            "Tick count",
-            "Number of tick marks along the scale, including its ends.",
-            "",
-        ),
-        "major_every" => (
-            "Major tick interval",
-            "Make every Nth tick a major tick. 0 draws no major ticks.",
-            "",
-        ),
-        "length" => (
-            "Tick length",
-            "Length of a minor tick in scene pixels.",
+        "group_gap" => ("Gap between groups", "In place of the cell gap.", " px"),
+        "cursor" => ("Marker colour", "A mark at the current value.", ""),
+        "cursor_size" if matches!(kind, Kind::Arc { .. }) => {
+            ("Marker width", "0 sizes it to the ring.", "°")
+        }
+        "cursor_size" => ("Marker cells", "Counted back from the value.", " cells"),
+        "lights" => ("Lighting", "", ""),
+        "ticks" => ("Ticks", "Counting both ends.", ""),
+        "major_every" => ("Major every", "0 draws none.", ""),
+        "length" if matches!(kind, Kind::Needle { .. }) => ("Length", "0 reaches the rim.", " px"),
+        "length" => ("Tick length", "", " px"),
+        "shape" if matches!(kind, Kind::Needle { .. }) => ("Shape", "", ""),
+        "label_scale" => ("Number size", "0 prints none.", "×"),
+        "label_from" => ("First number", "", ""),
+        "label_to" => ("Last number", "", ""),
+        "label_decimals" => ("Decimal places", "", ""),
+        "label_inset" => ("Number gap", "", " px"),
+        "label_color" => ("Number colour", "", ""),
+        "tip" => ("Tip width", "0 comes to a point.", " px"),
+        "tail" => ("Tail length", "", " px"),
+        "inset" => (
+            "Inner gap",
+            "Where the needle starts, out from the pivot.",
             " px",
         ),
-        "major_color" => (
-            "Major tick colour",
-            "Colour of the longer, major tick marks.",
-            "",
+        "hub_color" => ("Hub colour", "", ""),
+        "cap" => ("Cap radius", "0 hides it.", " px"),
+        "cap_color" => ("Cap colour", "", ""),
+        "major_color" => ("Major tick colour", "", ""),
+        "ghost" => ("Unlit colour", "", ""),
+        "digits" => ("Digit cells", "0 fits the text.", ""),
+        "from" => ("Start colour", "", ""),
+        "to" => ("End colour", "", ""),
+        "track_shape" => ("Unlit cell shape", "", ""),
+        "height" => ("Cell height", "Fraction of the profile.", ""),
+        "height_min" => (
+            "Least cell height",
+            "A lit cell stands at least this tall, however low the cell height goes.",
+            " px",
         ),
-        "ghost" => (
-            "Unlit digit colour",
-            "Colour of digit strokes that are not lit.",
-            "",
-        ),
-        "digits" => (
-            "Digit cells",
-            "Reserved character cells; 0 sizes to the text.",
-            "",
-        ),
-        "from" => ("Gradient start", "Colour at the start of the gradient.", ""),
-        "to" => ("Gradient end", "Colour at the end of the gradient.", ""),
-        "track_shape" => (
-            "Unlit cell shape",
-            "How much of an unlit cell is painted.",
-            "",
-        ),
-        "height" => (
-            "Cell height",
-            "Fraction of the cell envelope: 0 to 1. A height binding replaces it.",
+        "dashes" => (
+            "Dash lengths",
+            "Uneven pieces in place of even divisions: lengths from the base, in any one unit. A / starts the next cell's own list, and the lists repeat along the bank.",
             "",
         ),
         "divisions" => (
@@ -209,119 +145,42 @@ pub(crate) fn field(kind: &Kind, key: &str) -> (&'static str, &'static str, &'st
             "Split each cell into pieces across its other axis. 0 keeps a solid cell.",
             "",
         ),
-        "div_gap" => (
-            "Division gap",
-            "Space between the pieces of a cell, in scene pixels.",
-            " px",
-        ),
-        "pitch_x" => (
-            "Horizontal spacing",
-            "Distance between vertical grid lines, in scene pixels.",
-            " px",
-        ),
-        "pitch_y" => (
-            "Vertical spacing",
-            "Distance between horizontal grid lines, in scene pixels.",
-            " px",
-        ),
-        "level" => (
-            "Brightness",
-            "Lamp brightness: 0 is off and 1 is fully lit. A binding replaces it.",
+        "div_gap" => ("Division gap", "", " px"),
+        "pitch_x" => ("Horizontal spacing", "", " px"),
+        "pitch_y" => ("Vertical spacing", "", " px"),
+        "columns" => (
+            "Columns",
+            "Rule the box into this many equal columns, at any size. 0 uses the horizontal spacing.",
             "",
         ),
-        "glow" => (
-            "Glow strength",
-            "Halo strength around the lamp, from 0 to 1.",
+        "rows" => (
+            "Rows",
+            "Rule the box into this many equal rows, at any size. 0 uses the vertical spacing.",
             "",
         ),
-        "off" => (
-            "Unlit lamp colour",
-            "Colour shown when the lamp is off.",
-            "",
-        ),
-        "radius" => (
-            "Corner radius",
-            "Rounded corner radius, in scene pixels.",
-            " px",
-        ),
-        "closed" => (
-            "Close the line",
-            "Join the last point back to the first.",
-            "",
-        ),
-        "stroke" => ("Line colour", "Colour of the chart's plotted line.", ""),
-        "color_to" => ("Line end colour", "Gradient colour at the last point.", ""),
+        "radius" => ("Corner radius", "", " px"),
+        "closed" => ("Closed", "Join the last point to the first.", ""),
+        "stroke" => ("Line colour", "", ""),
+        "color_to" => ("End colour", "The line shades towards this.", ""),
         "history" => (
-            "History length",
-            "Retained samples. 0 uses the authored values instead of recording readings.",
+            "History",
+            "Samples kept. 0 plots the values in the scene.",
             " samples",
         ),
-        "period_ms" => (
-            "Sample interval",
-            "Time between chart samples; 0 records every update.",
-            " ms",
-        ),
-        "warn" => (
-            "Warning starts at",
-            "Fraction of the scale. Above 1 disables this threshold; negative values are allowed.",
-            "",
-        ),
-        "warn_stroke" => (
-            "Warning line colour",
-            "Chart line colour at or above the warning threshold.",
-            "",
-        ),
-        "warn_fill" => (
-            "Warning fill colour",
-            "Chart area colour at or above the warning threshold.",
-            "",
-        ),
-        "danger" => (
-            "Danger starts at",
-            "Fraction of the scale. Above 1 disables this threshold; negative values are allowed.",
-            "",
-        ),
-        "danger_stroke" => (
-            "Danger line colour",
-            "Chart line colour at or above the danger threshold.",
-            "",
-        ),
-        "danger_fill" => (
-            "Danger fill colour",
-            "Chart area colour at or above the danger threshold.",
-            "",
-        ),
-        "fade_to" => (
-            "Older samples colour",
-            "Colour the chart line fades towards for older samples.",
-            "",
-        ),
-        "newest" => (
-            "Newest sample at",
-            "Which edge of the chart receives new samples.",
-            "",
-        ),
-        "page" => (
-            "Initial page index",
-            "Child page to show first, starting at 0. Page order is the child order in Widgets.",
-            "",
-        ),
-        "axis" => (
-            "Swipe direction",
-            "Direction in which pages are arranged and swiped.",
-            "",
-        ),
-        "wrap" => (
-            "Loop through pages",
-            "Continue from the last page to the first, and vice versa.",
-            "",
-        ),
-        "swipe" => (
-            "Allow swipe gestures",
-            "Let a finger swipe between pages.",
-            "",
-        ),
-        _ => ("Scene value", "Edit the scene value.", ""),
+        "period_ms" => ("Sample interval", "0 takes one per update.", " ms"),
+        "warn" => ("Warning from", "Fraction of the scale; above 1 is off.", ""),
+        "warn_stroke" => ("Warning line", "", ""),
+        "warn_fill" => ("Warning fill", "", ""),
+        "danger" => ("Danger from", "Fraction of the scale; above 1 is off.", ""),
+        "danger_stroke" => ("Danger line", "", ""),
+        "danger_fill" => ("Danger fill", "", ""),
+        "fade_to" => ("Fade to", "Older samples shade towards this.", ""),
+        "newest" => ("Newest at", "", ""),
+        "page" => ("First page", "From 0, in the order of its children.", ""),
+        "axis" => ("Direction", "", ""),
+        "wrap" => ("Wrap around", "", ""),
+        "swipe" => ("Swipe", "", ""),
+        _ => ("Other", "", ""),
     }
 }
 
@@ -329,20 +188,31 @@ pub(crate) fn field(kind: &Kind, key: &str) -> (&'static str, &'static str, &'st
 pub(crate) fn group(key: &str) -> &'static str {
     match key {
         "start" | "end" | "thickness" | "width" | "hub" | "segments" | "gap" | "cursor_size"
-        | "ticks" | "major_every" | "length" | "vertical" | "height" | "divisions" | "div_gap"
-        | "pitch_x" | "pitch_y" | "radius" | "closed" => "Shape and layout",
-        "background" | "color" | "fill" | "fill_to" | "track" | "cursor" | "lights"
-        | "major_color" | "ghost" | "from" | "to" | "track_shape" | "glow" | "off" | "stroke"
-        | "color_to" | "fade_to" | "selected" | "editing" => "Appearance",
+        | "tip" | "tail" | "inset" | "cap" | "ticks" | "major_every" | "length" | "vertical"
+        | "height" | "height_min" | "dashes" | "divisions" | "div_gap" | "accent_every"
+        | "accent_from" | "pitch_x" | "pitch_y" | "columns" | "rows" | "radius" | "closed"
+        | "recess" | "upright" | "track_shape" | "spine" | "mark_shape" | "length_at"
+        | "marks_on" | "flip" | "offset" | "backing_gap" | "backing_radius" | "digit_width"
+        | "pad" | "segment_gap" | "slant" | "border_gap" | "group" | "group_gap" | "smooth"
+        | "dash" | "dash_gap" | "major_width" | "symbol_scale" => "Shape",
+        "background" | "color" | "fill" | "fill_to" | "track" | "cursor" | "hub_color"
+        | "cap_color" | "major_color" | "ghost" | "from" | "to" | "glow" | "off" | "mask"
+        | "accent" | "accent_track" | "stroke" | "color_to" | "fade_to" | "selected"
+        | "editing" | "light" | "dark" | "edge" | "recess_color" | "bulb" | "grain" | "sheen"
+        | "drum" | "decimal_color" | "decimal_drum" | "shade" | "label_color" | "border"
+        | "ghosts" | "backing" => "Appearance",
         "warn" | "warn_stroke" | "warn_fill" | "danger" | "danger_stroke" | "danger_fill" => {
-            "Chart thresholds"
+            "Thresholds"
         }
-        _ => "Content and behaviour",
+        _ => "Content",
     }
 }
 
 /// A displayed choice; serialisation still uses the original word.
 pub(crate) fn choice(word: &str) -> &str {
+    if let Some(found) = super::lamp::choice(word) {
+        return found;
+    }
     match word {
         "center" => "Centre",
         "left" => "Left",
@@ -355,9 +225,15 @@ pub(crate) fn choice(word: &str) -> &str {
         "lit" => "Match the lit cell",
         "envelope" => "Full cell profile",
         "box" => "Full rectangle",
-        "bar" => "Fill up to the reading",
-        "all" => "Light every cell",
-        "one" => "Only the current cell",
+        "bar" => "Bar",
+        "all" => "All",
+        "one" => "Single cell",
+        "cut" => "Cut to the bar's edge",
+        "square" => "Square",
+        "round" => "Round",
+        "side" => "Its shorter side",
+        "readings" => "The value's own place",
+        "cells" => "The cell that lights",
         other => other,
     }
 }

@@ -7,11 +7,14 @@
 //! comments and the key order the author chose survive the move.
 //!
 //! Text splicing rather than a round trip through the value tree, for the same
-//! reason [`crate::App::set_field`] does it: a document rebuilt from its parsed
+//! reason [`crate::App::set_field_of`] does it: a document rebuilt from its parsed
 //! form comes back without a single comment in it.
 
 use copilot::scene::{Step, locate};
 use copilot::widget::{Kind, NodeId, Tree};
+
+mod group;
+pub(crate) use group::scale_widgets;
 
 /// A field holding a pixel measurement, and how it scales.
 #[derive(Clone, Copy)]
@@ -20,6 +23,12 @@ enum Measure {
     Thickness,
     /// An integer font magnification, which must stay at least 1.
     Magnification,
+    /// A distance something is moved, which may be negative.
+    Shift,
+    /// A distance across the display, which follows its width alone.
+    Across,
+    /// A distance down it, which follows its height alone.
+    Down,
 }
 
 /// The pixel-valued fields of each widget kind.
@@ -32,15 +41,124 @@ fn measures(kind: &Kind) -> &'static [(&'static str, Measure)] {
     match kind {
         Kind::Label { .. } => &[("scale", Measure::Magnification)],
         Kind::Arc { .. } => &[("thickness", Measure::Thickness)],
-        Kind::Needle { .. } => &[("width", Measure::Thickness), ("hub", Measure::Thickness)],
+        Kind::Needle { .. } => &[
+            ("width", Measure::Thickness),
+            ("hub", Measure::Thickness),
+            ("tip", Measure::Thickness),
+            ("tail", Measure::Thickness),
+            ("inset", Measure::Thickness),
+            ("length", Measure::Thickness),
+            ("cap", Measure::Thickness),
+        ],
         Kind::Scale { .. } => &[
             ("length", Measure::Thickness),
             ("width", Measure::Thickness),
+            ("label_inset", Measure::Thickness),
+            ("label_scale", Measure::Magnification),
         ],
-        Kind::Line { .. } | Kind::Chart { .. } => &[("width", Measure::Thickness)],
-        Kind::RoundRect { .. } => &[("radius", Measure::Thickness)],
+        Kind::Line { .. } => &[
+            ("width", Measure::Thickness),
+            ("dash", Measure::Thickness),
+            ("dash_gap", Measure::Thickness),
+        ],
+        Kind::Chart { .. } => &[("width", Measure::Thickness)],
+        Kind::RoundRect { .. } | Kind::Metal(_) => &[("radius", Measure::Thickness)],
+        Kind::Polygon { .. } => &[
+            ("radius", Measure::Thickness),
+            ("width", Measure::Thickness),
+        ],
+        Kind::Grid { .. } => &[
+            ("pitch_x", Measure::Across),
+            ("pitch_y", Measure::Down),
+            ("width", Measure::Thickness),
+            ("major_width", Measure::Thickness),
+        ],
+        Kind::Frame { .. } => &[
+            ("width", Measure::Thickness),
+            ("radius", Measure::Thickness),
+        ],
+        Kind::Bezel(_) => &[("thickness", Measure::Thickness)],
+        Kind::SevenSeg { .. } => &[
+            ("thickness", Measure::Thickness),
+            ("backing_gap", Measure::Thickness),
+            ("backing_radius", Measure::Thickness),
+            ("pad", Measure::Thickness),
+            ("digit_width", Measure::Thickness),
+            ("segment_gap", Measure::Thickness),
+        ],
+        Kind::Dial(_) => &[("recess", Measure::Thickness)],
+        Kind::Sweep(_) => &[
+            ("thickness", Measure::Thickness),
+            ("gap", Measure::Thickness),
+        ],
+        Kind::SegBar { .. } => &[
+            ("gap", Measure::Thickness),
+            ("div_gap", Measure::Thickness),
+            ("height_min", Measure::Thickness),
+            ("group_gap", Measure::Thickness),
+        ],
+        Kind::Ruler { .. } => &[
+            ("length", Measure::Thickness),
+            ("width", Measure::Thickness),
+            ("offset", Measure::Thickness),
+            ("label_gap", Measure::Thickness),
+            ("label_scale", Measure::Magnification),
+        ],
+        Kind::Led { .. } => &[
+            ("stroke", Measure::Thickness),
+            ("border_gap", Measure::Thickness),
+            ("radius", Measure::Thickness),
+            ("scale", Measure::Magnification),
+        ],
+        Kind::Menu { .. } => &[
+            ("scale", Measure::Magnification),
+            ("row", Measure::Thickness),
+        ],
         _ => &[],
     }
+}
+
+/// The pixel-valued fields a widget of any kind may carry.
+const EVERY: &[(&str, Measure)] = &[
+    ("shadow", Measure::Thickness),
+    ("shadow_blur", Measure::Thickness),
+    ("haze", Measure::Thickness),
+    ("spill", Measure::Thickness),
+    ("sunk", Measure::Thickness),
+];
+
+/// Every pixel measurement a widget of `kind` may hold, as the path to it
+/// below the widget: its own fields, the ones any widget carries, and the
+/// lengths in a list such as a ruler's marks.
+fn measured(kind: &Kind) -> Vec<(Vec<Step<'static>>, Measure)> {
+    let mut out: Vec<_> = measures(kind)
+        .iter()
+        .chain(EVERY)
+        .map(|&(field, how)| (vec![Step::Key(field)], how))
+        .collect();
+    if let Kind::Led { print, .. } = kind {
+        // Among the outlines, which have none, wherever they are.
+        let pieces = print.outlines().count() + print.strokes.len();
+        out.extend((0..pieces).map(|i| {
+            let width = vec![Step::Key("points"), Step::Index(i), Step::Key("width")];
+            (width, Measure::Thickness)
+        }));
+    }
+    if let Kind::Ruler(ruler) = kind {
+        out.extend((0..ruler.marks.len()).map(|i| {
+            let length = vec![Step::Key("marks"), Step::Index(i), Step::Key("length")];
+            (length, Measure::Thickness)
+        }));
+        let shift = |at: &[Step<'static>]| {
+            let whole = [at, &[Step::Key("text_shift")]].concat();
+            [0, 1].map(|axis| ([&whole[..], &[Step::Index(axis)]].concat(), Measure::Shift))
+        };
+        out.extend(shift(&[]));
+        for i in 0..ruler.marks.len() {
+            out.extend(shift(&[Step::Key("marks"), Step::Index(i)]));
+        }
+    }
+    out
 }
 
 /// Scale `v` by `num / den`, rounding to nearest rather than truncating.
@@ -88,9 +206,9 @@ pub fn rescale(src: &str, tree: &Tree, from: (u32, u32), to: (u32, u32)) -> Opti
             edits.push((span.start..span.end, format!("[{x}, {y}, {w}, {h}]")));
         }
 
-        for &(field, how) in measures(&node.kind) {
+        for (field, how) in measured(&node.kind) {
             let mut p = path.clone();
-            p.push(Step::Key(field));
+            p.extend(field);
             let Some(span) = locate(src, &p) else {
                 continue;
             };
@@ -109,8 +227,22 @@ pub fn rescale(src: &str, tree: &Tree, from: (u32, u32), to: (u32, u32)) -> Opti
                 Measure::Magnification => {
                     scaled(current, to.0.min(to.1), from.0.min(from.1)).max(1)
                 }
+                // As a thickness, whichever way it points.
+                Measure::Shift => {
+                    let a = scaled(current, to.0, from.0);
+                    let b = scaled(current, to.1, from.1);
+                    if a.abs() <= b.abs() { a } else { b }
+                }
+                // A spacing that was there must not round away to none,
+                // which would take the lines with it.
+                Measure::Across => scaled(current, to.0, from.0).max(current.clamp(0, 1)),
+                Measure::Down => scaled(current, to.1, from.1).max(current.clamp(0, 1)),
             };
-            edits.push((span.start..span.end, out.max(0).to_string()));
+            let out = match how {
+                Measure::Shift => out,
+                _ => out.max(0),
+            };
+            edits.push((span.start..span.end, out.to_string()));
         }
     }
 
@@ -232,6 +364,47 @@ mod tests {
     }
 
     #[test]
+    fn a_grid_keeps_its_ruling_and_drawn_lines_their_dashes() {
+        let src = r##"{"width":100,"height":100,
+                      "root":{"type":"panel","rect":[0,0,100,100],"children":[
+                        {"type":"grid","rect":[0,0,90,40],"pitch_x":10,"pitch_y":6,"width":2,
+                         "major_every":5,"major_width":4},
+                        {"type":"line","rect":[0,0,90,40],"width":3,"dash":8,"dash_gap":5},
+                        {"type":"polygon","rect":[0,0,9,9],"stroke":"#ffffffff","width":7},
+                        {"type":"segbar","rect":[0,0,90,9],"group":5,"group_gap":9},
+                        {"type":"led","rect":[0,0,9,9],"points":[
+                          [[0,0],[1,0],[0,1]],{"line":[[0,0],[1,1]],"width":11}]}]}}"##;
+        // Three times as wide and twice as tall.
+        let out = go(src, (100, 100), (300, 200));
+        for grown in [
+            r#""pitch_x":30,"pitch_y":12,"width":4"#,
+            r#""major_every":5,"major_width":8"#,
+            r#""width":6,"dash":16,"dash_gap":10"#,
+            r##""stroke":"#ffffffff","width":14"##,
+            r#""group":5,"group_gap":18"#,
+            r#""line":[[0,0],[1,1]],"width":22"#,
+        ] {
+            assert!(out.contains(grown), "{grown}: {out}");
+        }
+        tree_of(&out);
+        // However far it shrinks it is still ruled.
+        assert!(go(src, (100, 100), (4, 4)).contains(r#""pitch_x":1,"pitch_y":1"#));
+    }
+
+    #[test]
+    fn a_rulers_text_shifts_scale_and_keep_their_sign() {
+        let src = r#"{"width":100,"height":100,
+                      "root":{"type":"panel","rect":[0,0,100,100],"children":[
+                        {"type":"ruler","rect":[0,0,90,40],"text_shift":[-4, 6],
+                         "marks":[{"at":0.5,"text":"a","text_shift":[10, -8],"length":4}]}]}}"#;
+        let out = go(src, (100, 100), (200, 200));
+        assert!(out.contains(r#""text_shift":[-8, 12]"#), "{out}");
+        assert!(out.contains(r#""text_shift":[20, -16]"#), "{out}");
+        assert!(out.contains(r#""length":8"#), "{out}");
+        tree_of(&out);
+    }
+
+    #[test]
     fn a_size_never_rounds_away_to_nothing() {
         let src = r#"{"width":100,"height":100,
                       "root":{"type":"panel","rect":[0,0,100,100],"children":[
@@ -275,6 +448,11 @@ mod tests {
     fn an_enormous_target_does_not_overflow() {
         let t = tree_of(DOC);
         let _ = rescale(DOC, &t, (1, 1), (u32::MAX, u32::MAX));
-        let _ = rescale(DOC, &t, (u32::MAX, u32::MAX), (1, 1));
+        // Shrunk four thousand million times every size is the one pixel
+        // it may not go below, and that is still a scene.
+        let tiny = rescale(DOC, &t, (u32::MAX, u32::MAX), (1, 1)).expect("rescales");
+        assert!(tiny.contains(r#""width": 1"#), "{tiny}");
+        assert!(tiny.contains("[0, 0, 1, 1]"), "{tiny}");
+        tree_of(&tiny);
     }
 }

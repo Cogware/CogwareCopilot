@@ -15,7 +15,7 @@ fn selecting_a_threshold_is_discoverable_and_only_an_explicit_reviewed_save_writ
     assert_eq!((draft.kind, draft.dir), (Kind::Threshold, Dir::Out));
     assert_eq!((&*draft.gauge, &*draft.value), ("RPM", "5000"));
     assert_eq!(std::fs::read_to_string(&path).unwrap(), original);
-    click(&mut app, &ctx, "Review & save mapping…");
+    click(&mut app, &ctx, "Save mapping…");
     assert!(matches!(
         app.pins_dialog.as_ref().unwrap().pending,
         Some(Pending::Save(Act::Write(_)))
@@ -29,7 +29,7 @@ fn selecting_a_threshold_is_discoverable_and_only_an_explicit_reviewed_save_writ
     click(&mut app, &ctx, "Keep editing");
     assert!(app.pins_dialog.as_ref().unwrap().pin_dirty());
     assert_eq!(std::fs::read_to_string(&path).unwrap(), original);
-    click(&mut app, &ctx, "Review & save mapping…");
+    click(&mut app, &ctx, "Save mapping…");
     click(&mut app, &ctx, "Save pin mapping");
     let dialog = app.pins_dialog.as_ref().unwrap();
     assert!(!dialog.pin_dirty());
@@ -83,9 +83,9 @@ fn numeric_text_entry_enter_and_focus_loss_do_not_save_or_erase_incomplete_text(
     assert!(draft.value.contains('e'), "{}", draft.value);
     assert!(!draft.complete());
     let incomplete = draft.value.clone();
-    click(&mut app, &ctx, "Review & save mapping…");
+    click(&mut app, &ctx, "Save mapping…");
     assert!(app.pins_dialog.as_ref().unwrap().pending.is_none());
-    click(&mut app, &ctx, "Close GPIO");
+    click(&mut app, &ctx, "Close");
     assert!(matches!(
         app.pins_dialog.as_ref().unwrap().pending,
         Some(Pending::Leave(Nav::Close))
@@ -162,7 +162,7 @@ fn invalid_gauge_or_number_blocks_review_and_retains_its_explanation() {
         draft.gauge = gauge.into();
         draft.value = value.into();
         assert!(draft.validate().is_err());
-        click(&mut app, &ctx, "Review & save mapping…");
+        click(&mut app, &ctx, "Save mapping…");
         assert!(app.pins_dialog.as_ref().unwrap().pending.is_none());
     }
     assert_eq!(std::fs::read_to_string(&path).unwrap(), original);

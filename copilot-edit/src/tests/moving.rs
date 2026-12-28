@@ -118,10 +118,9 @@ fn a_move_is_one_undo_step() {
 
 #[test]
 fn a_widget_changing_parent_stays_where_it_was_on_screen() {
-    // The bug this guards: a rect is relative to its parent, so moving `b`
-    // into `c` -- which starts 50 down the scene -- used to carry the numbers
-    // over untouched and drop the widget 50 pixels below where the author
-    // left it. A deep enough panel put it off the scene entirely.
+    // A rect is relative to its parent, so moving `b` into `c` -- which
+    // starts 50 down the scene -- has to rewrite the numbers, or the widget
+    // lands 50 pixels below where the author left it.
     let mut a = app(DOC, "b");
     let before = abs(&a, "b");
     let c = id(&a, "c");

@@ -137,9 +137,8 @@ impl NewDoc {
 impl App {
     /// Replace the document with a fresh scene.
     ///
-    /// The history goes with the old document: an undo that brought back a
-    /// scene the person had just decided to leave would be a surprise, and
-    /// the way back is the file on disk, which is untouched.
+    /// The history goes with the old document; the way back to that one is
+    /// the file on disk, which is untouched.
     pub(crate) fn start(&mut self, spec: &NewDoc) {
         self.close_rig();
         self.text = spec.compose();
@@ -153,7 +152,7 @@ impl App {
         self.driver = Driver::default();
         self.camera.fit();
         self.reload();
-        self.status = format!("new {}x{} scene", spec.width, spec.height);
+        self.status = format!("New {}x{} scene", spec.width, spec.height);
     }
 
     /// The new-scene dialog, while it is open.

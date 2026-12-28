@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! First recorded samples establish history, not instantaneous physical derivatives.
 
-use super::state::{Inputs, State, rpm_per_kmh};
+use super::state::{Inputs, State, nearest_gear, rpm_per_kmh};
 use cogware_can::{self as g, GaugeData};
 
 impl State {
+    /// Take up channels a log has just started supplying without reading the
+    /// jump as a physical transient.
     pub(super) fn seed_recorded(&mut self, next: &Inputs, previous: &Inputs) {
         let first = |gauge: &GaugeData| next.raw(gauge).is_some() && previous.raw(gauge).is_none();
         let startup = self.time == 0.0;
@@ -123,13 +125,7 @@ impl State {
             self.gear = 0;
         } else {
             let rpm = next.bounded(&g::RPM, 2700.0, 0.0, 7200.0);
-            self.gear = (1..=6)
-                .min_by(|a, b| {
-                    (self.speed * rpm_per_kmh(*a) - rpm)
-                        .abs()
-                        .total_cmp(&(self.speed * rpm_per_kmh(*b) - rpm).abs())
-                })
-                .unwrap_or(1);
+            self.gear = nearest_gear(self.speed, rpm);
         }
         if next.get(&g::VSS).is_none()
             && next.get(&g::RPM).is_some()

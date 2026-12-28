@@ -1,16 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Watching the car: what it says about itself, live.
 //!
-//! The server has always sent this -- uptime, what it has put on the bus and
-//! how fast, what a host has sent it, checksums it threw away, how many
-//! gauges displays have asked for -- once a second, and to whatever link is
-//! attached. Nothing read it but a terminal.
-//!
-//! It is the same frames as everything else, so this works over a cable, over
-//! Bluetooth and over the car's own network without knowing which it is on.
-//! That matters more than it sounds: the interesting faults are the ones that
-//! only happen on one of the three, and a reading that can be taken the same
-//! way on all of them is how they get told apart.
+//! Once a second the server sends its status, the gauges it holds a value for
+//! and each display's drawing report to whatever link is attached. They are
+//! ordinary frames, so a reading is taken the same way over every link, which
+//! is how a fault on only one of them gets told apart.
 
 use std::time::{Duration, Instant};
 
@@ -21,12 +15,9 @@ use cogware_can::wire::{
 
 use super::{Error, Transport};
 
-/// How often to ask, when the server has gone quiet.
-///
-/// It sends on its own timer as well, so this is a nudge rather than a poll:
-/// what it is really for is the moment just after connecting, when waiting a
-/// whole second for the first reading would look like a link that does not
-/// work.
+/// How often to nudge the server, which also sends on its own timer. The
+/// nudge is for the moment after connecting, when a second's wait for the
+/// first reading would look like a dead link.
 const ASK_EVERY: Duration = Duration::from_millis(500);
 
 /// How long without a word before the car is called silent.
@@ -37,14 +28,9 @@ const QUIET_FOR: Duration = Duration::from_secs(3);
 pub enum Reading {
     /// A raw count, in the gauge's own fixed point.
     Value(i32),
-    /// Nothing is filling this channel.
-    ///
-    /// Either the car sent `NO_DATA` for it outright, or it did not mention
-    /// the gauge at all -- which means the same thing, because the car
-    /// reports what it is holding a live value for and this reader knows the
-    /// whole table. An unplugged sensor, a sender that has stopped and an ECU
-    /// that never had the channel all land here, and telling those three
-    /// apart is a job for the rest of the panel, not for this.
+    /// Nothing is filling this channel: the car sent `NO_DATA` for it, or did
+    /// not mention it, which means the same since it reports every gauge it
+    /// holds a value for.
     NoData,
 }
 
@@ -52,24 +38,17 @@ pub enum Reading {
 pub struct Watch {
     latest: Option<Status>,
     at: Option<Instant>,
-    /// The set being assembled, and where it has got to. A set is shown only
-    /// once its last part has arrived; see `part`.
+    /// The set being assembled, shown only once its last part has arrived.
     pending: Vec<Sample>,
     building: bool,
     next_part: u8,
-    /// Every gauge the car last reported, by identifier.
-    ///
-    /// Kept whole and replaced whole: a gauge that stops being sent has
-    /// stopped being read, and leaving its last value on the screen would
-    /// hide exactly the fault this is for.
+    /// Every gauge the car last reported. Replaced whole, so a gauge that
+    /// stops being sent does not linger at its last value.
     gauges: Vec<Sample>,
     gauges_at: Option<Instant>,
-    /// What each node last said about its own drawing, by node id.
-    ///
-    /// Replaced per node as reports arrive, and never aged out: a node that
-    /// has gone quiet is worth showing with its last numbers and a stale
-    /// mark, not worth forgetting, because "no report" and "node absent"
-    /// are different faults and only the second should erase a line.
+    /// What each node last said about its own drawing. Never aged out: a node
+    /// gone quiet is shown stale, because that is a different fault from one
+    /// that was never there.
     health: Vec<(u8, Health, Instant)>,
     asked: Instant,
     incoming: Vec<u8>,
@@ -107,18 +86,9 @@ impl Watch {
         Some((status, self.at?.elapsed()))
     }
 
-    /// Take one part of a set of readings.
-    ///
-    /// A set arrives in parts because the smallest link it travels over
-    /// cannot carry the whole table in one notification. Part zero starts a
-    /// fresh set and the part marked last publishes it, so what a reader sees
-    /// is always a whole set or the previous whole set -- never half of one,
-    /// which would read as gauges that had stopped.
-    ///
-    /// A part arriving out of order, or a first part that never came, throws
-    /// the set away rather than showing a piece of it. Losing one second of
-    /// readings is a smaller lie than a screen of gauges that are missing
-    /// because a frame was.
+    /// Take one part of a set of readings: part zero starts a set and the
+    /// part marked last publishes it. A part out of order discards the set,
+    /// because half a set would read as gauges that had stopped.
     fn part(&mut self, len: usize) {
         let payload = &self.decoder.payload()[..len];
         let Some(header) = Readings::decode(payload) else {
@@ -151,33 +121,28 @@ impl Watch {
 
     /// How many gauges the car is currently holding a value for.
     pub fn live_gauges(&self) -> usize {
-        // Counted the same way `raw` answers, so the number at the top of the
-        // panel and the rows under it can never disagree.
+        // Counted the way `reading` answers, so the total at the top of the
+        // panel and the rows under it cannot disagree.
         self.gauges
             .iter()
             .filter(|s| s.raw != cogware_can::NO_DATA)
             .count()
     }
 
-    /// True once the car has sent a set of readings, however empty.
-    ///
-    /// An empty set is an answer -- the car is quiet -- and is not the same
-    /// as never having heard one.
+    /// True once the car has sent a set of readings, however empty: an empty
+    /// set is an answer, unlike never having heard one.
     pub fn has_readings(&self) -> bool {
         self.gauges_at.is_some()
     }
 
-    /// True if the car has said nothing for long enough to call it silent.
-    ///
-    /// Distinct from having heard nothing at all: a car that answered and
-    /// then stopped is a different fault from one that never answered, and
-    /// they want different things done about them.
+    /// True if the car answered and has since said nothing for long enough to
+    /// call it silent. False for a car never heard from.
     pub fn silent(&self) -> bool {
         self.at.is_some_and(|at| at.elapsed() > QUIET_FOR)
     }
 
-    /// What each node has last reported about its own drawing, oldest
-    /// report first, with when it arrived.
+    /// What each node last reported about its own drawing and when, in the
+    /// order the nodes were first heard.
     #[must_use]
     pub fn health(&self) -> &[(u8, Health, Instant)] {
         &self.health
@@ -190,8 +155,6 @@ impl Watch {
             let Some((kind, len)) = self.decoder.push(byte) else {
                 continue;
             };
-            // Reports go past here too while a push is running on the same
-            // link; they belong to the push and are not this view's business.
             match kind {
                 KIND_STATUS => {
                     if let Some(status) = Status::decode(&self.decoder.payload()[..len]) {
@@ -212,8 +175,8 @@ impl Watch {
                         }
                     }
                 }
-                // Reports go past here too while a push is running on the
-                // same link; they belong to the push, not to this view.
+                // Transfer reports pass here too while a push shares the
+                // link; they belong to the push.
                 _ => {}
             }
         }
@@ -221,10 +184,8 @@ impl Watch {
             self.asked = Instant::now();
             let mut frame = [0u8; wire::MAX_FRAME];
             if let Some(n) = wire::encode(KIND_PING, &[], &mut frame) {
-                // A refused nudge is not worth reporting: the car sends on
-                // its own timer anyway, and the link being busy means a push
-                // is using it, which is the case where the nudge matters
-                // least.
+                // A refused nudge is not an error: the car sends on its own
+                // timer anyway.
                 let _ = link.send(&frame[..n]);
             }
         }
@@ -232,11 +193,7 @@ impl Watch {
     }
 }
 
-/// How long a car has been running, in words.
-///
-/// Hours, minutes and seconds rather than a count of milliseconds: what this
-/// is read for is "has it restarted since I last looked", and a number that
-/// large cannot be compared at a glance.
+/// How long a car has been running, as hours, minutes and seconds.
 pub fn uptime(ms: u32) -> String {
     let secs = ms / 1000;
     let (h, m, s) = (secs / 3600, (secs / 60) % 60, secs % 60);
@@ -250,323 +207,4 @@ pub fn uptime(ms: u32) -> String {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::upload::tests_support::Fake;
-
-    fn framed(status: Status) -> Vec<u8> {
-        let mut frame = [0u8; wire::MAX_FRAME];
-        let n = wire::encode(KIND_STATUS, &status.encode(), &mut frame).expect("a status frames");
-        frame[..n].to_vec()
-    }
-
-    #[test]
-    fn a_status_off_the_link_becomes_a_reading() {
-        let mut watch = Watch::new();
-        let mut link = Fake::with_room(4096);
-        let status = Status {
-            uptime_ms: 61_000,
-            can_tx: 1234,
-            subscribers: 9,
-            flags: wire::FLAG_CAN_UP,
-            ..Status::default()
-        };
-        link.replies = framed(status);
-        watch.step(&mut link).expect("a step");
-        let (seen, age) = watch.latest().expect("a reading");
-        assert_eq!(seen, status);
-        assert!(age < Duration::from_secs(1));
-        assert!(seen.can_up());
-    }
-
-    #[test]
-    fn a_push_report_on_the_same_link_is_not_read_as_a_status() {
-        // Both travel the same wire while a push is running, and a report
-        // read as a status would be nonsense numbers on the panel.
-        let mut watch = Watch::new();
-        let mut link = Fake::with_room(4096);
-        let mut frame = [0u8; wire::MAX_FRAME];
-        let n = wire::encode(wire::KIND_XFER_REPORT, &[0u8; wire::REPORT_LEN], &mut frame)
-            .expect("a report frames");
-        link.replies = frame[..n].to_vec();
-        watch.step(&mut link).expect("a step");
-        assert!(watch.latest().is_none());
-    }
-
-    /// One part of a set, framed as the car sends it.
-    fn part_of(link: &mut Fake, header: Readings, want: &[Sample]) {
-        let mut payload = vec![header.encode()];
-        for s in want {
-            payload.extend_from_slice(&s.encode());
-        }
-        let mut frame = [0u8; wire::MAX_FRAME];
-        let n = wire::encode(KIND_READINGS, &payload, &mut frame).expect("readings frame");
-        link.replies = frame[..n].to_vec();
-    }
-
-    /// A whole set of readings in one part, framed as the car sends it.
-    fn set_of(link: &mut Fake, want: &[Sample]) {
-        let mut payload = vec![
-            Readings {
-                part: 0,
-                last: true,
-            }
-            .encode(),
-        ];
-        for s in want {
-            payload.extend_from_slice(&s.encode());
-        }
-        let mut frame = [0u8; wire::MAX_FRAME];
-        let n = wire::encode(KIND_READINGS, &payload, &mut frame).expect("readings frame");
-        link.replies = frame[..n].to_vec();
-    }
-
-    #[test]
-    fn readings_arrive_as_raw_counts_against_their_gauges() {
-        let mut watch = Watch::new();
-        let mut link = Fake::with_room(4096);
-        set_of(
-            &mut link,
-            &[
-                Sample {
-                    id: 0x024,
-                    raw: 1013,
-                },
-                Sample {
-                    id: 0x025,
-                    raw: -400,
-                },
-            ],
-        );
-        watch.step(&mut link).expect("a step");
-        assert_eq!(watch.reading(0x024), Reading::Value(1013));
-        // Negative survives: a gauge below its zero is a real reading, and
-        // the sign is the difference between cold and broken.
-        assert_eq!(watch.reading(0x025), Reading::Value(-400));
-        assert_eq!(
-            watch.reading(0x030),
-            Reading::NoData,
-            "a gauge not sent reads as no data"
-        );
-    }
-
-    #[test]
-    fn a_reported_sentinel_reads_as_absent_too() {
-        // A server can say "I have this channel and nothing is filling it".
-        // On the panel that is the same row as one it never mentioned, and a
-        // reader that showed the raw number would print -889275714.
-        let mut watch = Watch::new();
-        let mut link = Fake::with_room(4096);
-        set_of(
-            &mut link,
-            &[
-                Sample {
-                    id: 0x024,
-                    raw: 1013,
-                },
-                Sample {
-                    id: 0x026,
-                    raw: cogware_can::NO_DATA,
-                },
-            ],
-        );
-        watch.step(&mut link).expect("a step");
-        assert_eq!(watch.reading(0x024), Reading::Value(1013));
-        assert_eq!(watch.reading(0x026), Reading::NoData);
-        assert_eq!(watch.live_gauges(), 1, "the sentinel is not a live gauge");
-        // The three answers stay apart, because they send somebody to look
-        // at three different things.
-        assert_eq!(watch.reading(0x024), Reading::Value(1013));
-        assert_eq!(
-            watch.reading(0x026),
-            Reading::NoData,
-            "the sentinel, sent outright"
-        );
-        assert_eq!(
-            watch.reading(0x030),
-            Reading::NoData,
-            "never mentioned, same answer"
-        );
-    }
-
-    #[test]
-    fn a_gauge_that_stops_being_sent_stops_being_shown() {
-        // The fault this view exists for. Keeping the last value would hide
-        // a sender that has died behind a number that looks fine.
-        let mut watch = Watch::new();
-        let mut link = Fake::with_room(4096);
-
-        set_of(
-            &mut link,
-            &[Sample {
-                id: 0x024,
-                raw: 1013,
-            }],
-        );
-        watch.step(&mut link).expect("a step");
-        assert_eq!(watch.reading(0x024), Reading::Value(1013));
-
-        // The next set does not mention it.
-        set_of(&mut link, &[Sample { id: 0x025, raw: 7 }]);
-        watch.step(&mut link).expect("a step");
-        assert_eq!(
-            watch.reading(0x024),
-            Reading::NoData,
-            "a dead sender kept its last value"
-        );
-        assert_eq!(watch.reading(0x025), Reading::Value(7));
-    }
-
-    #[test]
-    fn an_empty_set_of_readings_is_an_answer_not_a_silence() {
-        // A car holding nothing still sends a set: one part, marked last,
-        // carrying no gauges. That says the car is quiet, which is a
-        // different thing from the link being quiet.
-        let mut watch = Watch::new();
-        let mut link = Fake::with_room(4096);
-        set_of(&mut link, &[]);
-        assert!(!watch.has_readings());
-        watch.step(&mut link).expect("a step");
-        assert!(
-            watch.has_readings(),
-            "an empty set still says the car answered"
-        );
-        assert_eq!(watch.live_gauges(), 0);
-    }
-
-    #[test]
-    fn a_set_is_shown_only_once_its_last_part_has_arrived() {
-        // Half a set on the screen reads as gauges that have stopped, which
-        // is the one fault this view exists to show. It must never show one.
-        let mut watch = Watch::new();
-        let mut link = Fake::with_room(4096);
-
-        part_of(
-            &mut link,
-            Readings {
-                part: 0,
-                last: false,
-            },
-            &[Sample {
-                id: 0x024,
-                raw: 1013,
-            }],
-        );
-        watch.step(&mut link).expect("a step");
-        assert!(
-            !watch.has_readings(),
-            "a set that is still arriving is not a set"
-        );
-
-        part_of(
-            &mut link,
-            Readings {
-                part: 1,
-                last: true,
-            },
-            &[Sample {
-                id: 0x025,
-                raw: -400,
-            }],
-        );
-        watch.step(&mut link).expect("a step");
-        assert_eq!(watch.reading(0x024), Reading::Value(1013));
-        assert_eq!(watch.reading(0x025), Reading::Value(-400));
-        assert_eq!(watch.live_gauges(), 2, "both parts, one set");
-    }
-
-    #[test]
-    fn a_set_missing_a_part_is_thrown_away_rather_than_half_shown() {
-        let mut watch = Watch::new();
-        let mut link = Fake::with_room(4096);
-        // A whole set first, so there is something to protect.
-        set_of(&mut link, &[Sample { id: 0x030, raw: 77 }]);
-        watch.step(&mut link).expect("a step");
-        assert_eq!(watch.reading(0x030), Reading::Value(77));
-
-        // Now a set whose middle part never came. The previous whole set
-        // stands: one second of stale readings is a smaller lie than a screen
-        // of gauges missing because a frame was.
-        part_of(
-            &mut link,
-            Readings {
-                part: 0,
-                last: false,
-            },
-            &[Sample { id: 0x024, raw: 1 }],
-        );
-        watch.step(&mut link).expect("a step");
-        part_of(
-            &mut link,
-            Readings {
-                part: 2,
-                last: true,
-            },
-            &[Sample { id: 0x025, raw: 2 }],
-        );
-        watch.step(&mut link).expect("a step");
-        assert_eq!(
-            watch.reading(0x030),
-            Reading::Value(77),
-            "the last whole set stands"
-        );
-        assert_eq!(
-            watch.reading(0x024),
-            Reading::NoData,
-            "no half set was shown"
-        );
-    }
-
-    #[test]
-    fn a_payload_with_no_header_at_all_is_ignored() {
-        // Not a part of anything. Reading it as gauges would take the first
-        // two bytes of a reading as an identifier.
-        let mut watch = Watch::new();
-        let mut link = Fake::with_room(4096);
-        let mut frame = [0u8; wire::MAX_FRAME];
-        let n = wire::encode(KIND_READINGS, &[], &mut frame).expect("frame");
-        link.replies = frame[..n].to_vec();
-        watch.step(&mut link).expect("a step");
-        assert!(!watch.has_readings());
-    }
-
-    #[test]
-    fn the_car_is_asked_as_soon_as_the_view_opens() {
-        // Waiting a whole second for the first reading looks like a link that
-        // does not work.
-        let mut watch = Watch::new();
-        let mut link = Fake::with_room(4096);
-        watch.step(&mut link).expect("a step");
-        assert_eq!(link.sent.len(), 1);
-        assert_eq!(link.sent[0].get(2), Some(&KIND_PING));
-    }
-
-    #[test]
-    fn it_is_not_asked_again_on_every_frame() {
-        let mut watch = Watch::new();
-        let mut link = Fake::with_room(4096);
-        for _ in 0..50 {
-            watch.step(&mut link).expect("a step");
-        }
-        assert_eq!(link.sent.len(), 1, "the car was nagged");
-    }
-
-    #[test]
-    fn having_heard_nothing_is_not_the_same_as_having_gone_quiet() {
-        // One is a link that never worked; the other is a car that stopped.
-        let watch = Watch::new();
-        assert!(watch.latest().is_none());
-        assert!(
-            !watch.silent(),
-            "a car never heard from is not a silent one"
-        );
-    }
-
-    #[test]
-    fn uptime_reads_as_time_rather_than_a_count() {
-        assert_eq!(uptime(0), "0s");
-        assert_eq!(uptime(45_000), "45s");
-        assert_eq!(uptime(61_000), "1m 01s");
-        assert_eq!(uptime(3_723_000), "1h 02m 03s");
-    }
-}
+mod tests;

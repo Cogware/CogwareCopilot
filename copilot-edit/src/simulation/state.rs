@@ -3,22 +3,28 @@
 
 use cogware_can::{self as g, GaugeData};
 
+/// Gauge ids an [`Inputs`] has a slot for; samples for higher ids are ignored.
+const SLOTS: usize = 256;
+
+/// One moment's recorded samples, indexed by gauge id.
 #[derive(Clone, Debug)]
 pub(super) struct Inputs {
-    samples: [Option<i32>; 256],
+    samples: [Option<i32>; SLOTS],
+    /// Acceleration inferred from successive recorded speeds, in m/s².
     pub(super) speed_acceleration: f64,
 }
 
 impl Default for Inputs {
     fn default() -> Self {
         Self {
-            samples: [None; 256],
+            samples: [None; SLOTS],
             speed_acceleration: 0.0,
         }
     }
 }
 
 impl Inputs {
+    /// Index `(gauge id, raw)` samples, dropping the no-data sentinel.
     pub(super) fn from_samples(samples: &[(u16, i32)]) -> Self {
         let mut result = Self::default();
         for &(id, raw) in samples {
@@ -31,20 +37,24 @@ impl Inputs {
         result
     }
 
+    /// The recorded raw value for `gauge`, if there is one.
     pub(super) fn raw(&self, gauge: &GaugeData) -> Option<i32> {
         self.samples.get(usize::from(gauge.id)).copied().flatten()
     }
 
+    /// The recorded value for `gauge` in its physical unit, if there is one.
     pub(super) fn get(&self, gauge: &GaugeData) -> Option<f64> {
         self.raw(gauge)
             .map(|raw| f64::from(raw) / f64::from(gauge.unit.scale))
     }
 
+    /// The recorded value for `gauge`, or `fallback`, clamped to `lo..=hi`.
     pub(super) fn bounded(&self, gauge: &GaugeData, fallback: f64, lo: f64, hi: f64) -> f64 {
         self.get(gauge).unwrap_or(fallback).clamp(lo, hi)
     }
 }
 
+/// The model's whole state, in physical units: km/h, kPa, °C, litres, seconds.
 #[derive(Debug)]
 pub(super) struct State {
     pub(super) time: f64,
@@ -104,6 +114,7 @@ pub(super) struct State {
 }
 
 impl State {
+    /// A stationary idling car, warmed up or at a 20 °C cold start.
     pub(super) fn new(cold: bool) -> Self {
         Self {
             time: 0.0,
@@ -163,6 +174,7 @@ impl State {
         }
     }
 
+    /// Take the tank contents from a recorded volume or level when there is one.
     pub(super) fn condition_fuel(&mut self, input: &Inputs) {
         self.fuel_litres = if input.get(&g::FUEL_VOLUME).is_some() {
             input.bounded(&g::FUEL_VOLUME, self.fuel_litres, 0.0, 55.0)
@@ -195,11 +207,27 @@ impl State {
     }
 }
 
+/// The gear whose coupled engine speed at `speed` is nearest `rpm`.
+pub(super) fn nearest_gear(speed: f64, rpm: f64) -> u8 {
+    (1..=TOP_GEAR)
+        .min_by(|a, b| {
+            (speed * rpm_per_kmh(*a) - rpm)
+                .abs()
+                .total_cmp(&(speed * rpm_per_kmh(*b) - rpm).abs())
+        })
+        .unwrap_or(1)
+}
+
+/// The highest gear of the six-speed box.
+pub(super) const TOP_GEAR: u8 = 6;
+
+/// First-order lag of `value` towards `target` with time constant `tau`.
 pub(super) fn lag(value: f64, target: f64, dt: f64, tau: f64) -> f64 {
     value + (target - value) * -(-dt / tau).exp_m1()
 }
 
+/// Engine speed per km/h of road speed in `gear`; zero in neutral.
 pub(super) fn rpm_per_kmh(gear: u8) -> f64 {
-    let ratio = [0.0, 3.50, 2.15, 1.48, 1.12, 0.90, 0.75][usize::from(gear.min(6))];
+    let ratio = [0.0, 3.50, 2.15, 1.48, 1.12, 0.90, 0.75][usize::from(gear.min(TOP_GEAR))];
     ratio * 3.70 * 1000.0 / (60.0 * 1.98)
 }

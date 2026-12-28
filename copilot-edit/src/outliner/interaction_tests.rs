@@ -81,7 +81,7 @@ fn inspecting_every_type_keeps_scene_text_and_history_unchanged() {
 }
 
 #[test]
-fn invalid_scene_text_explains_why_properties_are_unavailable() {
+fn invalid_scene_text_says_so_above_the_properties() {
     let source =
         r#"{"width":10,"height":10,"root":{"type":"panel","name":"root","rect":[0,0,10,10]}}"#;
     let mut app = crate::tests::app(source, "root");
@@ -89,7 +89,7 @@ fn invalid_scene_text_explains_why_properties_are_unavailable() {
     app.reload();
     assert!(app.preview.error.is_some());
     let before = app.text.clone();
-    assert!(text(&draw(&mut app)).contains("Fix Scene source before editing properties"));
+    assert!(text(&draw(&mut app)).contains("Source error"));
     assert_eq!(app.text, before);
 }
 
@@ -103,13 +103,12 @@ fn a_visibility_binding_on_a_panel_is_not_hidden() {
 }
 
 #[test]
-fn a_document_dialog_blocks_tree_selection_and_explains_held_properties() {
+fn a_document_dialog_blocks_tree_selection() {
     let source = r#"{"width":20,"height":20,"root":{"type":"panel","name":"root","rect":[0,0,20,20],
         "children":[{"type":"bar","name":"other widget","rect":[0,0,10,10]}]}}"#;
     let mut app = crate::tests::app(source, "root");
     let selected = app.selected;
     app.resize_to = Some((40, 40));
-    assert!(text(&draw(&mut app)).contains("Finish or cancel the open dialog"));
     let ctx = egui::Context::default();
     let output = ctx.run(egui::RawInput::default(), |ctx| app.outliner(ctx));
     let position = output

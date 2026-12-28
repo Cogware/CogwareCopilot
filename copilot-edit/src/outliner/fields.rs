@@ -5,30 +5,40 @@ use crate::canvas::{Gesture, committed, gesture};
 use crate::inspect::{self, Value, controls, presentation};
 use copilot::widget::Kind;
 
-/// Draw the type-specific fields and return at most one source edit.
-pub(super) fn properties(
+/// The sections a kind's own fields are shown under, in order.
+#[cfg(test)]
+const GROUPS: [&str; 4] = ["Content", "Appearance", "Shape", "Thresholds"];
+
+/// Whether `kind` has any field in `group`.
+pub(super) fn has(kind: &Kind, group: &str) -> bool {
+    inspect::fields(kind)
+        .iter()
+        .any(|(key, _)| presentation::group(key) == group)
+}
+
+/// Draw the fields of `kind` that belong to `group` and return at most one
+/// source edit.
+///
+/// `bound` is the widget's own bindings: a fraction one of them gives a scale
+/// is shown and typed in that scale's units. `paired` says the widget has an
+/// unlit colour as well, which makes its own colour the lit one.
+pub(super) fn rows(
     ui: &mut egui::Ui,
     kind: &Kind,
+    bound: &[&copilot::scene::Binding],
+    group: &str,
+    paired: bool,
 ) -> Option<(&'static str, String, Option<Gesture>)> {
     let fields = inspect::fields(kind);
     let mut edit = None;
-    for group in [
-        "Content and behaviour",
-        "Shape and layout",
-        "Appearance",
-        "Chart thresholds",
-    ] {
-        if !fields
-            .iter()
-            .any(|(key, _)| presentation::group(key) == group)
-        {
-            continue;
-        }
-        ui.strong(group);
-        if group == "Chart thresholds" {
-            ui.weak("Scale fractions: 0 = minimum, 1 = maximum; above 1 switches a threshold off.");
-        }
+    // A band that starts at the bottom of the scale covers every lit cell,
+    // and the fill beneath it is never drawn.
+    let covered = crate::zones_ui::zones_of(kind)
+        .and_then(|zones| zones.first())
+        .is_some_and(|first| first.at <= 0.0);
+    {
         egui::Grid::new(("type-properties", group))
+            .min_col_width(super::section::LABELS)
             .num_columns(2)
             .spacing([8.0, 5.0])
             .show(ui, |ui| {
@@ -37,8 +47,11 @@ pub(super) fn properties(
                     .filter(|(key, _)| presentation::group(key) == group)
                 {
                     let (label, hint, suffix) = presentation::field(kind, key);
-                    ui.label(label)
-                        .on_hover_text(format!("{hint}\nScene field: {key}"));
+                    let own = matches!(*key, "color" | "background");
+                    let name = ui.label(if paired && own { "Lit colour" } else { label });
+                    if !hint.is_empty() {
+                        name.on_hover_text(hint);
+                    }
                     let mut next = value.clone();
                     let changed = ui
                         .push_id(*key, |ui| match &mut next {
@@ -55,13 +68,30 @@ pub(super) fn properties(
                                 };
                                 commit(r)
                             }
-                            Value::Frac(f) => {
+                            Value::Lengths(t) => {
+                                commit(ui.add(egui::TextEdit::singleline(t).desired_width(180.0)))
+                            }
+                            Value::Frac(f) if super::extras::scale_of(key, bound).is_some() => {
+                                let b = super::extras::scale_of(key, bound)?;
+                                let (mut shown, ends, step) = super::extras::shown_on(b, *f);
+                                let unit = format!(" {}", b.unit.symbol);
                                 ui.vertical(|ui| {
-                                    let r = controls::number(ui, f, 0.01, "", Some((0.0, 1.0)));
-                                    ui.weak("0 = none · 1 = full");
-                                    commit(r)
+                                    let r = controls::number(
+                                        ui,
+                                        &mut shown,
+                                        f64::from(step),
+                                        &unit,
+                                        Some((f64::from(ends.0), f64::from(ends.1))),
+                                    );
+                                    *f = b.fraction(shown);
+                                    commit(
+                                        r.on_hover_text(format!("{} to {}{unit}", ends.0, ends.1)),
+                                    )
                                 })
                                 .inner
+                            }
+                            Value::Frac(f) => {
+                                commit(controls::number(ui, f, 0.01, "", Some((0.0, 1.0))))
                             }
                             Value::Ratio(f) => commit(controls::number(ui, f, 0.01, suffix, None)),
                             Value::Count(n) => {
@@ -69,7 +99,7 @@ pub(super) fn properties(
                                 commit(controls::number(ui, n, 1.0, suffix, bounds))
                             }
                             Value::Whole(n) => commit(controls::number(ui, n, 1.0, suffix, None)),
-                            Value::Flag(b) => commit(ui.checkbox(b, "Enabled")),
+                            Value::Flag(b) => commit(ui.checkbox(b, "")),
                             Value::Choice(word, all) => {
                                 let mut picked = *word;
                                 let response = egui::ComboBox::from_id_salt(*key)
@@ -93,6 +123,11 @@ pub(super) fn properties(
                         })
                         .inner;
                     ui.end_row();
+                    if *key == "fill" && covered {
+                        ui.label("");
+                        ui.weak("Not shown: the first colour band starts at 0.");
+                        ui.end_row();
+                    }
                     if let Some(g) = changed
                         && edit.is_none()
                     {
@@ -100,10 +135,6 @@ pub(super) fn properties(
                     }
                 }
             });
-        ui.add_space(6.0);
-    }
-    if matches!(kind, Kind::Chart { .. }) {
-        ui.weak("Authored sample values remain editable in Scene text.");
     }
     edit
 }
@@ -139,7 +170,9 @@ mod tests {
             for _ in 0..3 {
                 let _ = ctx.run(egui::RawInput::default(), |ctx| {
                     egui::CentralPanel::default().show(ctx, |ui| {
-                        assert!(properties(ui, &kind).is_none());
+                        for group in GROUPS {
+                            assert!(rows(ui, &kind, &[], group, false).is_none());
+                        }
                     });
                 });
             }

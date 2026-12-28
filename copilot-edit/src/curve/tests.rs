@@ -34,6 +34,9 @@ fn an_envelope_round_trips_through_the_screen_and_back() {
         height: 1.0,
         divisions: 0,
         div_gap: 1,
+        accent: None,
+        edges: Default::default(),
+        columns: Default::default(),
     };
     let shape = Shape::Envelope { vertical: false };
     let pts = handles(&kind, shape);
@@ -83,20 +86,72 @@ fn a_new_point_on_a_shape_lands_on_the_leg_it_was_aimed_at() {
     assert_eq!(insert_at(&tri, (0.25, 0.5), Shape::Points), 1);
 }
 
+/// The kind a one-widget scene of `fields` builds.
+fn built(fields: &str) -> Kind {
+    let src = format!(r#"{{"width":10,"height":10,"root":{{"rect":[0,0,10,10],{fields}}}}}"#);
+    let tree =
+        copilot::scene::build(&copilot::scene::parse(&src).expect("parses")).expect("builds");
+    let root = tree.get(copilot::widget::ROOT).expect("a root");
+    tree.get(root.children[0]).expect("the widget").kind.clone()
+}
+
 #[test]
 fn every_curve_bearing_kind_offers_one_and_others_do_not() {
-    let line = Kind::Line {
-        points: vec![],
-        width: 1,
-        color: copilot::Color::WHITE,
-        color_to: copilot::Color::WHITE,
-        closed: false,
-    };
-    assert_eq!(Shape::of(&line).map(|(_, f)| f), Some("points"));
-    assert_eq!(
-        Shape::of(&Kind::Panel {
-            background: copilot::Color::WHITE
-        }),
-        None
+    for (fields, want) in [
+        (r#""type":"line""#, (Shape::Points, "points")),
+        (r#""type":"polygon""#, (Shape::Points, "points")),
+        (r#""type":"panel""#, (Shape::Points, "points")),
+        (r#""type":"roundrect""#, (Shape::Points, "points")),
+        (r#""type":"metal""#, (Shape::Points, "points")),
+        // Several outlines are shaped one at a time.
+        (
+            r#""type":"led","points":[[[0,0],[1,0],[1,1]],[[0,0],[0,1],[0.4,1]]]"#,
+            (Shape::Points, "points"),
+        ),
+        (r#""type":"chart""#, (Shape::Series, "values")),
+        (
+            r#""type":"segbar""#,
+            (Shape::Envelope { vertical: false }, "profile"),
+        ),
+        (
+            r#""type":"segbar","vertical":true"#,
+            (Shape::Envelope { vertical: true }, "profile"),
+        ),
+    ] {
+        assert_eq!(Shape::of(&built(fields)), Some(want), "{fields}");
+    }
+    for fields in [
+        r#""type":"bar""#,
+        r#""type":"arc""#,
+        r#""type":"label","text":"x""#,
+    ] {
+        assert_eq!(Shape::of(&built(fields)), None, "{fields}");
+    }
+}
+
+#[test]
+fn a_bar_along_a_path_offers_the_bands_the_renderer_draws_it_with() {
+    let kind = built(
+        r##""type":"sweep","points":[[0,1],[1,0]],"fill":"#ff0000","zones":[{"at":0,"color":"#ffc83c"}]"##,
     );
+    let bands = crate::zones_ui::zones_of(&kind).expect("a sweep has bands");
+    assert_eq!(bands.len(), 1);
+    assert_eq!(
+        crate::zones_ui::fill_of(&kind),
+        copilot::Color::rgb(255, 0, 0)
+    );
+}
+
+#[test]
+fn only_a_filled_piece_has_a_corner_radius_to_set_while_shaping() {
+    assert_eq!(Shape::radius(&built(r#""type":"panel""#)), Some(0));
+    assert_eq!(
+        Shape::radius(&built(r#""type":"metal","radius":7"#)),
+        Some(7)
+    );
+    assert_eq!(
+        Shape::radius(&built(r#""type":"polygon","radius":3"#)),
+        Some(3)
+    );
+    assert_eq!(Shape::radius(&built(r#""type":"line""#)), None);
 }

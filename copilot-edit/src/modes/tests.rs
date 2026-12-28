@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! Regression tests for immediate rig edits.
+//! Adding, renaming and removing modes against a rig on disk.
 
 use super::*;
 
@@ -338,7 +338,7 @@ fn duplicate_and_remove_dialog_actions_require_explicit_confirmation() {
     app.modes = Some(crate::modes_ui::ModesDialog::new(0));
     let ctx = egui::Context::default();
     mode_click(&mut app, &ctx, "Duplicate…");
-    mode_click(&mut app, &ctx, "Review new mode…");
+    mode_click(&mut app, &ctx, "Add mode…");
     assert_eq!(
         std::fs::read_to_string(dir.join("test.rig")).unwrap(),
         original

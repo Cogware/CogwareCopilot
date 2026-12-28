@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! Regression tests for immediate rig edits.
+//! What the strip says a pin's level is, and how it labels and draws one.
 
 use super::*;
 use copilot::cogware_can::indicators::Indicator;

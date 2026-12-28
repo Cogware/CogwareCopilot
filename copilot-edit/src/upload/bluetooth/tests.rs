@@ -48,8 +48,39 @@ fn dropping_a_transport_stops_its_worker_without_joining() {
         from_radio,
         name: NAME.into(),
         stopped: Arc::clone(&stopped),
+        worker: None,
     });
     assert!(stopped.load(Ordering::Relaxed));
+}
+
+#[test]
+fn closing_a_transport_waits_for_its_worker_to_have_let_go() {
+    let (to_radio, _orders) = std::sync::mpsc::sync_channel(QUEUE);
+    let (_events, from_radio) = std::sync::mpsc::channel();
+    let stopped = Arc::new(AtomicBool::new(false));
+    let let_go = Arc::new(AtomicBool::new(false));
+    // A worker that notices it was stopped, then takes a moment to disconnect.
+    let worker = std::thread::spawn({
+        let (stopped, let_go) = (Arc::clone(&stopped), Arc::clone(&let_go));
+        move || {
+            while !stopped.load(Ordering::Relaxed) {
+                std::thread::sleep(IDLE);
+            }
+            std::thread::sleep(IDLE * 5);
+            let_go.store(true, Ordering::Relaxed);
+        }
+    });
+    let mut link = Bluetooth {
+        to_radio,
+        from_radio,
+        name: NAME.into(),
+        stopped,
+        worker: Some(worker),
+    };
+    link.close();
+    assert!(let_go.load(Ordering::Relaxed), "close returned too early");
+    // A second close has no worker left to wait for.
+    link.close();
 }
 
 #[test]

@@ -4,6 +4,8 @@
 use std::io::Write;
 use std::path::PathBuf;
 
+/// Create every file in `writes`, then run `commit`; if either fails, remove
+/// the files this call created. An existing file is never overwritten.
 pub(super) fn with_new_scenes(
     writes: &[(PathBuf, String)],
     commit: impl FnOnce() -> Result<(), String>,

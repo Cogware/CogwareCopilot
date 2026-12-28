@@ -54,22 +54,23 @@ fn suggested_name(base: &str, modes: &[String]) -> String {
     } else {
         base.trim()
     };
-    for number in 1.. {
+    let mut number = 1u32;
+    loop {
         let suffix = if number == 1 {
             String::new()
         } else {
             format!(" {number}")
         };
         let mut stem = base.to_string();
-        while stem.len() + suffix.len() > 32 {
+        while stem.len() + suffix.len() > crate::modes::MAX_NAME_BYTES {
             stem.pop();
         }
         let candidate = format!("{}{suffix}", stem.trim_end());
         if crate::modes::check_name(&candidate, modes).is_ok() {
             return candidate;
         }
+        number += 1;
     }
-    unreachable!()
 }
 
 impl App {
@@ -102,7 +103,7 @@ impl App {
         let mut open = true;
         let mut close = false;
         let mut act = None;
-        egui::Window::new("Manage modes")
+        egui::Window::new("Drive modes")
             .id(egui::Id::new("modes"))
             .collapsible(false)
             .resizable(true)
@@ -114,12 +115,11 @@ impl App {
             .vscroll(true)
             .open(&mut open)
             .show(ctx, |ui| {
-                close = ui.button("Close modes").clicked();
+                close = ui.button("Close").clicked();
                 if !d.error.is_empty() { ui.colored_label(ui.visuals().error_fg_color, &d.error); }
                 if !d.success.is_empty() { ui.label(&d.success); }
                 ui.separator();
-                ui.label("Each mode has a scene for every display. Select a mode to edit its layouts.");
-                ui.weak("Rig changes are written immediately after confirmation. Ctrl+Z only undoes scene edits.");
+                ui.weak("One scene per display for each mode. Changes go straight to the rig file and Ctrl+Z does not undo them.");
                 if blocked {
                     ui.label("Finish the unsaved-changes question before changing this rig.");
                 }
@@ -184,7 +184,7 @@ impl App {
                                             let changed = text.trim() != name;
                                             let mut cancel = false;
                                             ui.horizontal_wrapped(|ui| {
-                                                if ui.add_enabled(error.is_none() && changed, egui::Button::new("Review rename…"))
+                                                if ui.add_enabled(error.is_none() && changed, egui::Button::new("Rename…"))
                                                     .on_disabled_hover_text(error.as_deref().unwrap_or("Enter a different name."))
                                                     .clicked() {
                                                     d.pending = Some(Act::Rename(i, text.trim().into()));
@@ -218,7 +218,7 @@ impl App {
                     let reason = error.as_deref().unwrap_or(if unsaved > 0 {
                         "Save all scene edits first."
                     } else { "Review the files that will be created." });
-                    if ui.add_enabled(error.is_none() && unsaved == 0, egui::Button::new("Review new mode…"))
+                    if ui.add_enabled(error.is_none() && unsaved == 0, egui::Button::new("Add mode…"))
                         .on_hover_text(reason).on_disabled_hover_text(reason).clicked() {
                         d.pending = Some(Act::Add(d.name.trim().into(), d.copy_from));
                     }
@@ -228,7 +228,7 @@ impl App {
                 if let Some(pending) = d.pending.clone() {
                     ui.separator();
                     ui.group(|ui| {
-                        ui.strong("Confirm immediate rig change");
+                        ui.strong("Apply rig change");
                         match &pending {
                             Act::Add(name, from) => {
                                 ui.label(format!("Create “{name}” with {displays} new scene file(s), {}.",
@@ -340,7 +340,7 @@ impl App {
         } else {
             self.switching = Some(m);
             self.status = format!(
-                "not switched: {} display(s) still have unsaved edits. {}",
+                "Not switched: {} display(s) still have unsaved edits. {}",
                 self.unsaved(),
                 self.status
             );
@@ -348,10 +348,14 @@ impl App {
     }
 }
 
+/// A rig change that has been reviewed but not yet written.
 #[derive(Clone)]
 enum Act {
+    /// Add a mode of this name, copied from a mode or empty.
     Add(String, Option<usize>),
+    /// Give the mode at this index a new name.
     Rename(usize, String),
+    /// Take the mode at this index off the rig.
     Remove(usize),
 }
 

@@ -25,13 +25,15 @@ fn invalid_page_indices_stay_pending() {
     }
 }
 
-#[test]
-fn an_incomplete_action_and_typing_survive_repeated_ui_frames() {
+/// Draw the rows for three frames over a draft of the `menu` action naming
+/// `menu`, and return what each frame asked to write.
+fn frames_with_menu(menu: &str) -> Vec<Option<TouchEdit>> {
     let ctx = egui::Context::default();
     let current = Action::Page {
         pager: None,
         to: Page::Next,
     };
+    let mut asked = Vec::new();
     for frame in 0..3 {
         let _ = ctx.run(egui::RawInput::default(), |ctx| {
             egui::CentralPanel::default().show(ctx, |ui| {
@@ -45,22 +47,39 @@ fn an_incomplete_action_and_typing_survive_repeated_ui_frames() {
                                     source: Some(Draft::of(&current).to_scene()),
                                     draft: Some(Draft {
                                         action: "menu",
-                                        menu: "partly typed".into(),
+                                        menu: menu.into(),
                                         ..Draft::default()
                                     }),
                                 },
                             )
                         });
                     }
-                    assert!(touch_rows(ui, Some(&current)).is_none());
+                    asked.push(touch_rows(ui, Some(&current)));
                     let state = ui.data(|data| data.get_temp::<TouchState>(id)).unwrap();
-                    let draft = state.draft.unwrap();
-                    assert_eq!(draft.action, "menu");
-                    assert_eq!(draft.menu, "partly typed");
+                    // Unwritten, the draft is still what was being set up.
+                    if asked.iter().all(Option::is_none) {
+                        let draft = state.draft.unwrap();
+                        assert_eq!(draft.action, "menu");
+                        assert_eq!(draft.menu, menu);
+                    }
                 });
             });
         });
     }
+    asked
+}
+
+#[test]
+fn an_incomplete_action_is_kept_and_never_written() {
+    assert!(frames_with_menu("").iter().all(Option::is_none));
+}
+
+#[test]
+fn a_complete_action_is_written_without_a_button() {
+    let asked = frames_with_menu("settings");
+    // The first frame writes it; this harness never applies the edit, so
+    // what later frames see is not what the editor would.
+    assert!(matches!(asked[0], Some(TouchEdit::Set(_))));
 }
 
 #[test]

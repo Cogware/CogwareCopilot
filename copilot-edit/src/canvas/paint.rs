@@ -7,9 +7,7 @@ use copilot::widget::NodeId;
 
 impl App {
     /// The grid, drawn only while it is switched on and only where the lines
-    /// are far enough apart to read. A grid rendered at two points a line is
-    /// a grey wash over the scene, which hides the thing it is meant to help
-    /// place.
+    /// are far enough apart to read rather than wash the scene grey.
     pub(super) fn draw_grid(
         &self,
         ui: &egui::Ui,
@@ -52,11 +50,8 @@ impl App {
     /// The hover outline, the selection outlines, the rubber band and the
     /// snap guides.
     ///
-    /// Drawn as an egui overlay rather than into the scene: they are facts
-    /// about the edit in progress, not about the picture, and a scene saved
-    /// mid-drag must not contain them. The selection is outlined here as
-    /// well as in the frame because the frame's one-pixel line is drawn in
-    /// scene pixels, and at any scale below 1:1 most of it is thrown away.
+    /// The selection is outlined here as well as in the frame, because the
+    /// frame's one-pixel line is in scene pixels and mostly lost below 1:1.
     pub(super) fn draw_overlays(
         &self,
         ui: &egui::Ui,
@@ -88,6 +83,20 @@ impl App {
         }
         if let Some(id) = self.selected {
             outline(id, SELECT, 1.5);
+        }
+        // The box round several, with the handles that scale them as one.
+        if let Some(all) = self.group_box() {
+            let all = screen(all);
+            paint.rect_stroke(all, 0.0, egui::Stroke::new(1.0_f32, SELECT));
+            let (c, half) = (all.center(), egui::vec2(3.5, 3.5));
+            for x in [all.min.x, c.x, all.max.x] {
+                for y in [all.min.y, c.y, all.max.y] {
+                    if (x, y) != (c.x, c.y) {
+                        let knob = egui::Rect::from_center_size(egui::pos2(x, y), half * 2.0);
+                        paint.rect_filled(knob, 0.0, SELECT);
+                    }
+                }
+            }
         }
         if let Some(id) = self.hover
             && !self.is_selected(id)
@@ -133,5 +142,6 @@ impl App {
                 );
             }
         }
+        self.draw_gaps(&paint, screen);
     }
 }

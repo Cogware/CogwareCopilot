@@ -188,8 +188,7 @@ impl Draft {
         }
         if self.dir != Dir::In {
             out.push_str(&format!(r#", "dir": "{}""#, self.dir.name()));
-        }
-        if self.dir == Dir::In {
+        } else {
             if self.active != Level::High {
                 out.push_str(&format!(r#", "active": "{}""#, self.active.name()));
             }

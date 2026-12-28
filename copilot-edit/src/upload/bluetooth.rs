@@ -30,12 +30,22 @@ pub const VALUE_UUID: &str = "00000002-c067-4761-9e5d-436f67776172";
 /// The characteristic the car reports through.
 pub const REPORT_UUID: &str = "00000003-c067-4761-9e5d-436f67776172";
 
+/// Frames the radio worker holds unsent before `send` reports the link full.
 const QUEUE: usize = 2;
+/// How long one scan listens for adverts.
 const SCAN_FOR: Duration = Duration::from_secs(8);
+/// The deadline for any single radio operation.
 const IO_TIMEOUT: Duration = Duration::from_secs(5);
+/// The deadline for a whole connection, scan included.
 const READY_TIMEOUT: Duration = Duration::from_secs(60);
+/// How long `close` waits for the worker to disconnect, which is a little
+/// more than the worker allows the disconnect itself.
+const CLOSE_WITHIN: Duration = Duration::from_secs(3);
+/// How long the worker waits on one side before looking at the other.
 const IDLE: Duration = Duration::from_millis(20);
+/// The pause after each characteristic write.
 const BETWEEN_WRITES: Duration = Duration::from_millis(3);
+/// The most bytes sent in one characteristic write.
 const WRITE_MAX: usize = 180;
 
 /// An advertised BLE device, independent of the runtime used to discover it.
@@ -69,6 +79,7 @@ pub struct Bluetooth {
     from_radio: Receiver<Result<Vec<u8>, Error>>,
     name: String,
     stopped: Arc<AtomicBool>,
+    worker: Option<std::thread::JoinHandle<()>>,
 }
 
 impl Bluetooth {
@@ -93,7 +104,7 @@ impl Bluetooth {
         let (ready, started) = std::sync::mpsc::channel();
         let worker_cancelled = Arc::clone(&cancelled);
         let worker_stopped = Arc::clone(&stopped);
-        std::thread::Builder::new()
+        let worker = std::thread::Builder::new()
             .name("cogware-ble".into())
             .spawn(move || {
                 run(
@@ -131,6 +142,7 @@ impl Bluetooth {
                 from_radio,
                 name,
                 stopped,
+                worker: Some(worker),
             }),
             Err(error) => {
                 stopped.store(true, Ordering::Relaxed);
@@ -172,11 +184,28 @@ impl Transport for Bluetooth {
         }
     }
 
+    fn close(&mut self) {
+        self.stopped.store(true, Ordering::Relaxed);
+        let Some(worker) = self.worker.take() else {
+            return;
+        };
+        // Bounded: the worker's own disconnect gives up after a deadline,
+        // and a radio stack that never answers must not hold an exit.
+        let until = Instant::now() + CLOSE_WITHIN;
+        while !worker.is_finished() && Instant::now() < until {
+            std::thread::sleep(IDLE);
+        }
+        if worker.is_finished() {
+            let _ = worker.join();
+        }
+    }
+
     fn describe(&self) -> String {
         format!("{} over Bluetooth", self.name)
     }
 }
 
+/// The radio worker's thread body: report a failure to both waiting ends.
 fn run(
     selected: Option<Device>,
     cancelled: Arc<AtomicBool>,
@@ -195,6 +224,7 @@ fn run(
     }
 }
 
+/// Find the car, hold a session with it, and always disconnect afterwards.
 async fn talk(
     selected: Option<Device>,
     cancellation: &Cancellation<'_>,
@@ -223,6 +253,7 @@ async fn talk(
     result
 }
 
+/// Whether `device` is the one selected, or the first car by name when none was.
 fn matches_selection(device: &Device, selected: Option<&Device>) -> bool {
     match selected {
         Some(selected) => device.id == selected.id,
@@ -230,6 +261,7 @@ fn matches_selection(device: &Device, selected: Option<&Device>) -> bool {
     }
 }
 
+/// Connect and subscribe, then relay frames out and reports back until stopped.
 async fn session(
     car: &Peripheral,
     device: &Device,

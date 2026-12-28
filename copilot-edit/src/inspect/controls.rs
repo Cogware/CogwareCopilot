@@ -5,7 +5,14 @@ use crate::canvas::{Gesture, committed, gesture};
 use copilot::Color;
 
 fn parsed_number<T: egui::emath::Numeric>(text: &str, bounds: (f64, f64)) -> Option<f64> {
-    let n = text.trim().parse::<f64>().ok()?;
+    let plain = text.trim().parse::<f64>().ok();
+    // A sum that does not come out whole is rounded, where a fraction typed
+    // outright into a whole-number box is a mistake to point out.
+    let n = match plain {
+        Some(n) => n,
+        None if T::INTEGRAL => super::sum::value(text)?.round(),
+        None => super::sum::value(text)?,
+    };
     (n.is_finite() && n >= bounds.0 && n <= bounds.1 && (!T::INTEGRAL || n.fract() == 0.0))
         .then_some(n)
 }
@@ -42,7 +49,8 @@ pub(crate) fn number<T: egui::emath::Numeric>(
                     }),
             )
             .on_hover_text(
-                "Drag to adjust; click to type. Hold Shift while dragging for finer changes.",
+                "Drag to adjust; click to type a number or a sum such as 2400/2-60. Hold Shift \
+                 while dragging for finer changes.",
             );
         if committed(&response) {
             ui.data_mut(|data| data.remove::<String>(id));
@@ -74,7 +82,7 @@ fn hex(c: Color) -> String {
     format!("#{:02x}{:02x}{:02x}{:02x}", c.r, c.g, c.b, c.a)
 }
 
-fn parse_hex(text: &str) -> Option<Color> {
+pub(super) fn parse_hex(text: &str) -> Option<Color> {
     let text = text.trim().strip_prefix('#')?;
     if !matches!(text.len(), 6 | 8) || !text.bytes().all(|b| b.is_ascii_hexdigit()) {
         return None;
@@ -86,6 +94,71 @@ fn parse_hex(text: &str) -> Option<Color> {
         component(4)?,
         if text.len() == 8 { component(6)? } else { 255 },
     ))
+}
+
+/// A colour as the clipboard may hold it: hex with or without `#`, or the
+/// `r, g, b[, a]` list egui's picker copies, in bytes or in linear floats.
+fn parse_pasted(text: &str) -> Option<Color> {
+    let text = text.trim();
+    if let Some(c) = parse_hex(text).or_else(|| parse_hex(&format!("#{text}"))) {
+        return Some(c);
+    }
+    let parts: Vec<&str> = text
+        .split(|c: char| c == ',' || c.is_whitespace())
+        .filter(|part| !part.is_empty())
+        .collect();
+    if !matches!(parts.len(), 3 | 4) {
+        return None;
+    }
+    let mut bytes = [255u8; 4];
+    if parts.iter().any(|part| part.contains('.')) {
+        let mut linear = [1.0f32; 4];
+        for (slot, part) in linear.iter_mut().zip(&parts) {
+            *slot = part.parse().ok().filter(|v| (0.0..=1.0).contains(v))?;
+        }
+        let [r, g, b, a] = linear;
+        bytes = egui::Rgba::from_rgba_unmultiplied(r, g, b, a).to_srgba_unmultiplied();
+    } else {
+        for (slot, part) in bytes.iter_mut().zip(&parts) {
+            *slot = part.parse().ok()?;
+        }
+    }
+    Some(Color::rgba(bytes[0], bytes[1], bytes[2], bytes[3]))
+}
+
+/// Which colour control asked for the clipboard, and on which frame.
+#[derive(Clone, Copy)]
+struct PasteRequest {
+    target: egui::Id,
+    frame: u64,
+}
+
+/// The clipboard arrives as an event a frame or two after it is asked for; a
+/// request older than this is dropped so a later Ctrl+V is not taken for it.
+const PASTE_WAIT_FRAMES: u64 = 4;
+
+fn paste_request_id() -> egui::Id {
+    egui::Id::new("colour-paste-request")
+}
+
+/// The clipboard text, once, if this control asked for it.
+fn take_paste(ui: &egui::Ui, target: egui::Id) -> Option<String> {
+    let request = ui.data(|data| data.get_temp::<PasteRequest>(paste_request_id()))?;
+    if request.target != target {
+        return None;
+    }
+    let text = ui.input(|i| {
+        i.events.iter().find_map(|event| match event {
+            egui::Event::Paste(text) => Some(text.clone()),
+            _ => None,
+        })
+    });
+    if text.is_some() || ui.ctx().cumulative_pass_nr() > request.frame + PASTE_WAIT_FRAMES {
+        ui.data_mut(|data| data.remove::<PasteRequest>(paste_request_id()));
+    } else {
+        ui.ctx().request_repaint();
+    }
+    text
 }
 
 /// A picker interaction is one undo step for the lifetime of its popup.
@@ -110,11 +183,7 @@ pub(crate) fn colour(ui: &mut egui::Ui, color: &mut Color) -> Option<Option<Gest
     ui.vertical(|ui| {
         ui.horizontal(|ui| {
             let mut rgba = [color.r, color.g, color.b, color.a];
-            let r = ui
-                .color_edit_button_srgba_unmultiplied(&mut rgba)
-                .on_hover_text(
-                    "Choose a colour and opacity. Alpha 00 is transparent; ff is opaque.",
-                );
+            let r = ui.color_edit_button_srgba_unmultiplied(&mut rgba);
             if r.changed() {
                 *color = Color::rgba(rgba[0], rgba[1], rgba[2], rgba[3]);
                 draft = HexDraft {
@@ -129,7 +198,7 @@ pub(crate) fn colour(ui: &mut egui::Ui, color: &mut Color) -> Option<Option<Gest
                         .desired_width(100.0)
                         .hint_text("#rrggbbaa"),
                 )
-                .on_hover_text("#RRGGBB or #RRGGBBAA. Press Enter or leave the field to apply.");
+                .on_hover_text("#RRGGBB or #RRGGBBAA");
             if (r.lost_focus() || (r.has_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter))))
                 && let Some(next) = parse_hex(&draft.text)
                 && next != *color
@@ -138,11 +207,50 @@ pub(crate) fn colour(ui: &mut egui::Ui, color: &mut Color) -> Option<Option<Gest
                 draft.source = next;
                 change = Some(gesture(&r));
             }
+            if ui
+                .button("Paste")
+                .on_hover_text("Take the colour on the clipboard.")
+                .clicked()
+            {
+                let request = PasteRequest {
+                    target: id,
+                    frame: ui.ctx().cumulative_pass_nr(),
+                };
+                ui.data_mut(|data| data.insert_temp(paste_request_id(), request));
+                ui.ctx()
+                    .send_viewport_cmd(egui::ViewportCommand::RequestPaste);
+            }
+            if let Some(next) = super::palette::menu(ui)
+                && next != *color
+            {
+                *color = next;
+                draft = HexDraft {
+                    source: next,
+                    text: hex(next),
+                };
+                change = Some(None);
+            }
+            if let Some(text) = take_paste(ui, id) {
+                match parse_pasted(&text) {
+                    Some(next) if next != *color => {
+                        *color = next;
+                        draft = HexDraft {
+                            source: next,
+                            text: hex(next),
+                        };
+                        change = Some(None);
+                    }
+                    Some(_) => {}
+                    None => {
+                        draft.text = text.lines().next().unwrap_or("").chars().take(40).collect()
+                    }
+                }
+            }
         });
         if parse_hex(&draft.text).is_none() {
             ui.colored_label(
                 ui.visuals().error_fg_color,
-                "Use #RRGGBB or #RRGGBBAA. Colour unchanged.",
+                "Not a colour: use #RRGGBB or #RRGGBBAA.",
             );
         }
     });
@@ -177,6 +285,64 @@ mod tests {
         for invalid in ["ffffff", "#ff", "#ff00xx", "#αααααα"] {
             assert_eq!(parse_hex(invalid), None);
         }
+    }
+
+    #[test]
+    fn a_pasted_colour_is_read_in_every_form_the_clipboard_may_hold() {
+        let c = Color::rgba(200, 100, 50, 64);
+        assert_eq!(parse_pasted(" #c8643240\n"), Some(c));
+        assert_eq!(parse_pasted("c8643240"), Some(c));
+        assert_eq!(parse_pasted("200, 100, 50, 64"), Some(c));
+        assert_eq!(parse_pasted("200, 100, 50"), Some(Color::rgb(200, 100, 50)));
+        assert_eq!(
+            parse_pasted("1.000, 0.000, 0.000, 1.000"),
+            Some(Color::rgb(255, 0, 0))
+        );
+        for invalid in [
+            "",
+            "hello",
+            "1, 2",
+            "256, 0, 0",
+            "1.5, 0.0, 0.0",
+            "1, 2, 3, 4, 5",
+        ] {
+            assert_eq!(parse_pasted(invalid), None, "{invalid}");
+        }
+    }
+
+    #[test]
+    fn a_paste_lands_only_on_the_colour_that_asked_for_it() {
+        let ctx = egui::Context::default();
+        let (mut asked, mut other) = (Color::WHITE, Color::WHITE);
+        let pasted = Color::rgba(200, 100, 50, 64);
+        for frame in 0..2 {
+            let mut input = egui::RawInput::default();
+            if frame == 1 {
+                input
+                    .events
+                    .push(egui::Event::Paste("200, 100, 50, 64".into()));
+            }
+            let _ = ctx.run(input, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    let target = ui.push_id("asked", |ui| ui.id().with("hex-draft")).inner;
+                    if frame == 0 {
+                        let request = PasteRequest {
+                            target,
+                            frame: ui.ctx().cumulative_pass_nr(),
+                        };
+                        ui.data_mut(|data| data.insert_temp(paste_request_id(), request));
+                    }
+                    let changed = ui.push_id("asked", |ui| colour(ui, &mut asked)).inner;
+                    assert_eq!(changed.is_some(), frame == 1);
+                    assert!(
+                        ui.push_id("other", |ui| colour(ui, &mut other))
+                            .inner
+                            .is_none()
+                    );
+                });
+            });
+        }
+        assert_eq!((asked, other), (pasted, Color::WHITE));
     }
 
     #[test]

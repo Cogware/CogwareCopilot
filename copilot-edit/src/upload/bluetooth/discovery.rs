@@ -68,6 +68,7 @@ pub(super) async fn discover(
     })
 }
 
+/// Every powered adapter in the selected device's scope, or all of them.
 async fn adapters(selected: Option<&Device>) -> Result<Vec<(String, Adapter)>, Error> {
     let manager = Manager::new()
         .await
@@ -96,6 +97,7 @@ async fn adapters(selected: Option<&Device>) -> Result<Vec<(String, Adapter)>, E
     select_adapters(candidates, selected, cfg!(target_os = "windows"))
 }
 
+/// Keep powered adapters, keyed so a device identity can name its adapter.
 fn select_adapters<T>(
     candidates: Vec<(String, CentralState, T)>,
     selected: Option<&Device>,
@@ -144,6 +146,7 @@ fn select_adapters<T>(
     Ok(usable)
 }
 
+/// Scan on one adapter and describe every device that advertised meanwhile.
 async fn inspect(key: &str, adapter: &Adapter) -> Result<Vec<(Device, Peripheral)>, Error> {
     let mut events = adapter
         .events()
@@ -201,6 +204,7 @@ async fn inspect(key: &str, adapter: &Adapter) -> Result<Vec<(Device, Peripheral
     Ok(devices)
 }
 
+/// Drop the events already queued on a fresh event stream.
 async fn discard_snapshot(key: &str, events: &mut (impl Stream + Unpin)) -> Result<(), Error> {
     // BlueZ prepends an immediately-ready snapshot of cached peripherals.
     // Drain it before start_scan, never after: new advertisements, including
@@ -221,14 +225,17 @@ async fn discard_snapshot(key: &str, events: &mut (impl Stream + Unpin)) -> Resu
     }
 }
 
+/// The length-prefixed adapter key that starts every identity on that adapter.
 fn prefix(adapter: &str) -> String {
     format!("{}:{adapter}", adapter.len())
 }
 
+/// A device identity that names both its adapter and its peripheral.
 fn identity(adapter: &str, peripheral: &str) -> String {
     format!("{}{peripheral}", prefix(adapter))
 }
 
+/// Cars first, unnamed devices last, then by name, address and identity.
 fn sort_key(device: &Device) -> (bool, bool, String, String, String) {
     (
         !device.name.eq_ignore_ascii_case(NAME),

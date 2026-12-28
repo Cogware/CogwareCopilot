@@ -1,9 +1,22 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Simulation source selection and transparent model-versus-recorded reading inspection.
 
+use crate::datalog::Log;
 use crate::{App, simulation::Scenario};
 
+const LOG_LOADED: &str = "Driving log loaded. Recorded channels take priority; the engine model \
+    fills the rest.";
+const RECORDED_WIN: &str = "Recorded values win. Missing values are simulated using the recorded \
+    engine inputs.";
+const SEEK_RESTARTS: &str = "Seeking restarts generated transients; simulated channels are not \
+    recorded measurements.";
+const FILL_HINT: &str = "Take a generated snapshot for all bound gauges and GPIO sources. Stops \
+    playback and sends nothing.";
+const NOT_A_PREDICTION: &str = "Generic petrol-engine demonstration, not a tuning or diagnostic \
+    prediction. Actual sensors lag and vary around their targets.";
+
 impl App {
+    /// Draw the choice of drive source and the controls for the one chosen.
     pub(crate) fn playback_options(&mut self, ui: &mut egui::Ui) {
         ui.strong("Playback source");
         let generic = self.driver.log.is_none();
@@ -11,32 +24,27 @@ impl App {
             if ui.selectable_label(generic, "Generic engine").clicked() && !generic {
                 self.driver.use_simulator(self.driver.engine.scenario);
             }
+            let built_in = self.driver.log.as_ref().is_some_and(Log::is_built_in);
             if ui
-                .selectable_label(
-                    self.driver
-                        .log
-                        .as_ref()
-                        .is_some_and(crate::datalog::Log::is_built_in),
-                    "Sample drive (US06)",
-                )
+                .selectable_label(built_in, "Sample drive (US06)")
                 .clicked()
             {
-                self.driver.use_log(crate::datalog::Log::us06());
+                self.driver.use_log(Log::us06());
             }
         });
-        if ui.button("Open driving log...").clicked() {
+        if ui.button("Open driving log…").clicked() {
             ui.close_menu();
             if let Some(path) = rfd::FileDialog::new()
                 .add_filter("Driving logs", &["msl", "csv", "tsv", "txt", "log"])
                 .pick_file()
             {
-                match crate::datalog::Log::read(&path) {
+                match Log::read(&path) {
                     Ok(log) => {
                         self.driver.use_log(log);
                         self.driver.enabled = true;
                         self.driver.driving = true;
                         self.driver.sweep = false;
-                        self.status = "Driving log loaded. Recorded channels take priority; the engine model fills the rest.".into();
+                        self.status = LOG_LOADED.into();
                     }
                     Err(error) => self.status = format!("Could not open driving log: {error}"),
                 }
@@ -49,7 +57,7 @@ impl App {
             if !log.skipped.is_empty() {
                 ui.small(format!("Unmapped columns: {}", log.skipped.join(", ")));
             }
-            ui.small("Recorded values win. Missing values are simulated using the recorded engine inputs.");
+            ui.small(RECORDED_WIN);
             let mut position = self.driver.log_at_s;
             if ui
                 .add(
@@ -61,7 +69,7 @@ impl App {
             {
                 self.driver.seek_drive(position);
             }
-            ui.small("Seeking restarts generated transients; simulated channels are not recorded measurements.");
+            ui.small(SEEK_RESTARTS);
         } else {
             let mut scenario = self.driver.engine.scenario;
             egui::ComboBox::from_id_salt("engine-scenario")
@@ -85,12 +93,18 @@ impl App {
                 "Restart at ambient temperature. Otherwise begin with a warmed-up engine.",
             );
         ui.horizontal_wrapped(|ui| {
-            if ui.button("Restart drive").clicked() { self.driver.restart_drive(); }
-            if ui.button("Fill preview values").on_hover_text(
-                "Take a generated snapshot for all bound gauges and GPIO sources. Stops playback and sends nothing."
-            ).clicked() { self.driver.fill_preview_values(); }
+            if ui.button("Restart drive").clicked() {
+                self.driver.restart_drive();
+            }
+            if ui
+                .button("Fill preview values")
+                .on_hover_text(FILL_HINT)
+                .clicked()
+            {
+                self.driver.fill_preview_values();
+            }
         });
-        ui.small("Generic petrol-engine demonstration, not a tuning or diagnostic prediction. Actual sensors lag and vary around their targets.");
+        ui.small(NOT_A_PREDICTION);
         ui.collapsing("All generated readings", |ui| self.simulation_readings(ui));
         ui.separator();
         ui.add(
@@ -100,6 +114,7 @@ impl App {
         );
     }
 
+    /// A searchable table of every generated reading and where it came from.
     fn simulation_readings(&self, ui: &mut egui::Ui) {
         let readings = self.driver.generated_readings();
         ui.label(format!(

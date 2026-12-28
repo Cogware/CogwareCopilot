@@ -12,6 +12,8 @@
 use copilot::menu::Button;
 use copilot::scene::touch::{Action, Page, button_name};
 
+use crate::pins::quoted;
+
 /// What the rows asked for.
 #[derive(Clone, PartialEq, Debug)]
 pub(crate) enum TouchEdit {
@@ -41,10 +43,10 @@ pub(crate) fn action_title(action: &str) -> &str {
 /// A line saying what each action is for, since the word alone does not say.
 fn about(action: &str) -> &'static str {
     match action {
-        "page" => "Turn a pager on this display. Nothing leaves the screen.",
-        "menu" => "Press a button on one of the rig's menus.",
-        "mode" => "Ask the bus to put every display into a drive mode.",
-        "emit" => "Hand a name to the host, which decides what it means.",
+        "page" => "Turns a pager on this display.",
+        "menu" => "Presses a button on one of the rig's menus.",
+        "mode" => "Asks every display to change drive mode.",
+        "emit" => "Sends a named event to the firmware.",
         _ => "",
     }
 }
@@ -109,11 +111,7 @@ impl Draft {
         &self.pager
     }
 
-    /// Pick which action it is.
-    ///
-    /// The only setter the dialogs need: past this the rows edit the fields
-    /// in place behind `&mut self`, and nothing else has any business
-    /// reaching into a half-typed draft.
+    /// Pick which action it is, keeping every other field as typed.
     pub(crate) fn set_action(&mut self, action: &'static str) {
         self.action = action;
     }
@@ -169,7 +167,7 @@ impl Draft {
     /// what the parser would assume, so an authored file stays as short as the
     /// hand-written ones in `examples/`.
     pub(crate) fn to_scene(&self) -> String {
-        let mut out = alloc_string(self.action);
+        let mut out = format!(r#"{{ "action": "{}""#, self.action);
         match self.action {
             "page" => {
                 if !self.pager.trim().is_empty() {
@@ -220,31 +218,9 @@ impl Draft {
     }
 }
 
-/// `{ "action": "page"` -- the head every written object shares.
-fn alloc_string(action: &str) -> String {
-    format!(r#"{{ "action": "{action}""#)
-}
-
-/// A string as JSON, with the characters that would end it escaped.
-fn quoted(s: &str) -> String {
-    let mut out = String::with_capacity(s.len() + 2);
-    out.push('"');
-    for c in s.chars() {
-        match c {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
-            c => out.push(c),
-        }
-    }
-    out.push('"');
-    out
-}
-
 /// The Touch rows for the selected widget, given the action it already has.
 ///
-/// `None` unless something was changed, exactly as
-/// [`crate::bind_ui::bind_rows`] works, so the caller only rewrites the file
+/// `None` unless something was applied, so the caller only rewrites the file
 /// when there is something to write.
 pub(crate) fn touch_rows(ui: &mut egui::Ui, current: Option<&Action>) -> Option<TouchEdit> {
     let id = ui.id().with("touch-draft");
@@ -252,15 +228,11 @@ pub(crate) fn touch_rows(ui: &mut egui::Ui, current: Option<&Action>) -> Option<
         .data(|data| data.get_temp::<TouchState>(id))
         .unwrap_or_default();
     state.sync(current);
-    ui.label("Respond to touch");
+    ui.label("On touch");
     let mut edit = None;
     ui.horizontal(|ui| {
         let mut on = state.draft.is_some();
-        if ui
-            .checkbox(&mut on, "Enabled")
-            .on_hover_text("Make this widget something a finger can press")
-            .changed()
-        {
+        if ui.checkbox(&mut on, "").changed() {
             if on {
                 state.draft = Some(Draft::default());
             } else {
@@ -283,51 +255,37 @@ pub(crate) fn touch_rows(ui: &mut egui::Ui, current: Option<&Action>) -> Option<
     ui.end_row();
 
     if let Some(d) = state.draft.as_mut() {
-        ui.label("");
-        ui.label(egui::RichText::new(about(d.action)).small().weak());
-        ui.end_row();
         action_rows(ui, d);
         let next = d.to_scene();
         let complete = d.complete();
         let pending = state.source.as_deref() != Some(next.as_str());
-        if !d.complete() {
+        if !complete {
             ui.label("");
             ui.colored_label(
                 ui.visuals().error_fg_color,
                 match d.action {
-                    "page" if d.page_named => "Enter a page name.",
-                    "page" => "Enter a page index from 0 to 4294967295.",
-                    "menu" => "Enter the menu name from the rig.",
-                    "mode" => "Enter the drive mode name from the rig.",
-                    _ => "Enter the event name expected by the host.",
+                    "page" if d.page_named => "Needs a page name.",
+                    "page" => "Needs a page number.",
+                    "menu" => "Needs a menu name.",
+                    "mode" => "Needs a mode name.",
+                    _ => "Needs an event name.",
                 },
             );
             ui.end_row();
         }
-        if pending {
-            ui.label("Pending changes");
-            ui.vertical(|ui| {
-                ui.weak("Not yet applied. The saved touch action stays unchanged.");
-                ui.horizontal(|ui| {
-                    if ui
-                        .add_enabled(complete, egui::Button::new("Apply touch action"))
-                        .clicked()
-                    {
-                        state.source = Some(next.clone());
-                        edit = Some(TouchEdit::Set(next));
-                    }
-                    if ui.button("Revert changes").clicked() {
-                        state.draft = current.map(Draft::of);
-                    }
-                });
-            });
-            ui.end_row();
+        // Written as soon as it is whole and nobody is still typing in it,
+        // like every other row of the pane.
+        if pending && complete && !ui.ctx().wants_keyboard_input() {
+            state.source = Some(next.clone());
+            edit = Some(TouchEdit::Set(next));
         }
     }
     ui.data_mut(|data| data.insert_temp(id, state));
     edit
 }
 
+/// The rows' state between frames: the action as saved, and the edit staged
+/// over it.
 #[derive(Clone, Default)]
 struct TouchState {
     source: Option<String>,
@@ -335,6 +293,7 @@ struct TouchState {
 }
 
 impl TouchState {
+    /// Drop the staged edit when the saved action changed underneath it.
     fn sync(&mut self, current: Option<&Action>) {
         let source = current.map(|action| Draft::of(action).to_scene());
         if source != self.source {
@@ -344,14 +303,10 @@ impl TouchState {
     }
 }
 
-/// The rows for whichever action a draft is currently set to.
+/// The rows for whichever action a draft is set to, returning whether
+/// anything was changed.
 ///
-/// Returns whether anything was changed. Shared with the pin dialog, which
-/// wires the same actions to a hard button: two copies of these rows would be
-/// two places to forget a field when the enum grows one.
-///
-/// Only the rows the chosen action uses. Showing the rest greyed out would
-/// make the pane four times as tall for no more information.
+/// Shared with the pin dialog, which wires the same actions to a hard button.
 pub(crate) fn action_rows(ui: &mut egui::Ui, d: &mut Draft) -> bool {
     let mut changed = false;
     match d.action {
@@ -467,10 +422,21 @@ pub(crate) fn action_rows(ui: &mut egui::Ui, d: &mut Draft) -> bool {
             changed |= ui
                 .add(
                     egui::TextEdit::singleline(&mut d.emit)
-                        .hint_text("whatever the host expects")
+                        .hint_text("event name")
                         .desired_width(140.0),
                 )
                 .lost_focus();
+            ui.menu_button("Phone", |ui| {
+                for name in crate::menus::phone::EVENTS {
+                    if ui.button(*name).clicked() {
+                        d.emit = (*name).into();
+                        changed = true;
+                        ui.close_menu();
+                    }
+                }
+            })
+            .response
+            .on_hover_text("Names a firmware built with Android Auto takes as the phone's keys.");
             ui.end_row();
         }
         _ => {}
@@ -503,155 +469,4 @@ fn button_title(button: Button) -> &'static str {
 mod interaction_tests;
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use copilot::scene::{build_scene, parse};
-
-    /// Write a draft out, put it on a widget, and read back what it became.
-    ///
-    /// The one thing worth testing here is the round trip: the rows produce
-    /// text, the parser reads it, and the two have to agree or the editor
-    /// writes files it cannot open.
-    pub(super) fn round(d: &Draft) -> Action {
-        let src = format!(
-            r#"{{"width":10,"height":10,"root":
-                {{"type":"panel","rect":[0,0,10,10],"touch":{}}}}}"#,
-            d.to_scene()
-        );
-        let scene = build_scene(&parse(&src).expect("the rows wrote bad JSON"))
-            .expect("the rows wrote an action the parser refuses");
-        scene.hotspots[0].action.clone()
-    }
-
-    #[test]
-    fn a_fresh_action_turns_the_next_page_of_the_nearest_pager() {
-        assert_eq!(
-            round(&Draft::default()),
-            Action::Page {
-                pager: None,
-                to: Page::Next
-            }
-        );
-    }
-
-    #[test]
-    fn every_action_the_picker_offers_round_trips() {
-        for action in ACTIONS {
-            let d = Draft {
-                action,
-                pager: "pages".into(),
-                to: "gps".into(),
-                page_named: true,
-                menu: "display".into(),
-                button: Button::Left,
-                mode: "track".into(),
-                emit: "reset trip".into(),
-            };
-            assert_eq!(action_name(&round(&d)), *action, "{action}");
-        }
-    }
-
-    #[test]
-    fn a_page_named_by_a_number_stays_a_number() {
-        // `"to": 1` is the second page; `"to": "1"` is a page called "1".
-        let d = Draft {
-            to: "1".into(),
-            ..Draft::default()
-        };
-        assert_eq!(
-            round(&d),
-            Action::Page {
-                pager: None,
-                to: Page::Index(1)
-            }
-        );
-    }
-
-    #[test]
-    fn an_empty_pager_name_is_left_out_rather_than_written_blank() {
-        // `"pager": ""` would name a widget called nothing, and find none.
-        let d = Draft::default();
-        assert!(!d.to_scene().contains("pager"));
-        assert_eq!(
-            round(&d),
-            Action::Page {
-                pager: None,
-                to: Page::Next
-            }
-        );
-    }
-
-    #[test]
-    fn every_button_survives_the_trip() {
-        for button in [
-            Button::Up,
-            Button::Down,
-            Button::Left,
-            Button::Right,
-            Button::Centre,
-        ] {
-            let d = Draft {
-                action: "menu",
-                menu: "display".into(),
-                button,
-                ..Draft::default()
-            };
-            assert_eq!(
-                round(&d),
-                Action::Menu {
-                    menu: "display".into(),
-                    button
-                },
-                "{button:?}"
-            );
-        }
-    }
-
-    #[test]
-    fn a_name_with_a_quote_in_it_does_not_end_the_document() {
-        let d = Draft {
-            action: "emit",
-            emit: r#"say "hi""#.into(),
-            ..Draft::default()
-        };
-        assert_eq!(
-            round(&d),
-            Action::Emit {
-                name: r#"say "hi""#.into()
-            }
-        );
-    }
-
-    #[test]
-    fn an_action_missing_what_it_needs_is_not_written() {
-        // A `menu` action with no menu would fail to build, and the preview
-        // would go red on a widget still being set up.
-        let d = Draft {
-            action: "menu",
-            ..Draft::default()
-        };
-        assert!(!d.complete());
-        assert!(Draft::default().complete(), "a page action needs nothing");
-    }
-
-    #[test]
-    fn the_draft_keeps_what_was_typed_when_the_picker_moves_past_it() {
-        // Switching from menu to mode and back must not lose the menu name.
-        let mut d = Draft {
-            action: "menu",
-            menu: "display".into(),
-            ..Draft::default()
-        };
-        d.action = "mode";
-        d.mode = "track".into();
-        d.action = "menu";
-        assert_eq!(d.menu, "display");
-    }
-
-    #[test]
-    fn every_action_the_picker_offers_says_what_it_is_for() {
-        for a in ACTIONS {
-            assert!(!about(a).is_empty(), "{a} has no description");
-        }
-    }
-}
+mod tests;

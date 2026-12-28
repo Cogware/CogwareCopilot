@@ -143,7 +143,7 @@ impl App {
         let mut act = None;
         let before = d.editing.clone();
         let old_count = d.count;
-        egui::Window::new("GPIO — logical pin mapping")
+        egui::Window::new("GPIO pins")
             .id(egui::Id::new("pins"))
             .collapsible(false)
             .resizable(true)
@@ -155,12 +155,11 @@ impl App {
             .vscroll(true)
             .open(&mut open)
             .show(ctx, |ui| {
-                if ui.button("Close GPIO").clicked() { wanted = Some(Nav::Close); }
+                if ui.button("Close").clicked() { wanted = Some(Nav::Close); }
                 if !d.error.is_empty() { ui.colored_label(ui.visuals().error_fg_color, &d.error); }
                 if !d.success.is_empty() { ui.label(&d.success); }
                 ui.separator();
-                ui.label("Map logical pins 1–32 to indicators, numeric value thresholds or button actions. These are not physical connector or processor GPIO numbers.");
-                ui.weak("The board firmware and schematic define the physical mapping. Saving changes the rig file, not connected hardware. Ctrl+Z does not undo it.");
+                ui.weak("Logical pins: the board maps them to physical ones. Changes go straight to the rig file and Ctrl+Z does not undo them.");
                 ui.separator();
                 if d.pending.is_none() {
                 ui.scope(|ui| {
@@ -182,7 +181,7 @@ impl App {
                             ui.add(egui::DragValue::new(&mut d.count).range(0..=MAX_PINS))
                                 .on_hover_text("0 disables GPIO mapping. The maximum is 32 logical pins per display.");
                             let changed = d.count != pins.count();
-                            if ui.add_enabled(changed, egui::Button::new("Review pin count…"))
+                            if ui.add_enabled(changed, egui::Button::new("Change pin count…"))
                                 .on_disabled_hover_text("The count already matches the saved rig.")
                                 .clicked() {
                                 d.pending = Some(Pending::Save(Act::Count(d.count)));

@@ -1,17 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Not losing work on the way out.
 //!
-//! The window manager's close button is the one command in the editor that
-//! cannot be undone, and until now it threw away everything unsaved without
-//! asking. Closing is vetoed while anything is dirty, and the person is
-//! offered the three answers there are: save it, throw it away, or stay.
-//!
-//! # Why the veto rather than a save-on-exit
-//!
-//! Saving without being asked is its own kind of data loss: a scene edited by
-//! accident -- a stray drag, a slider nudged with the wrong widget selected --
-//! would be written over the good copy by the act of closing the window.
-//! Asking costs one click and cannot destroy anything.
+//! Closing is the one command that cannot be undone, so it is vetoed while
+//! anything is dirty and the person is offered the three answers there are:
+//! save it, throw it away, or stay. A veto rather than a save-on-exit,
+//! because saving unasked would write an accidental edit over the good copy.
 
 use crate::App;
 
@@ -26,11 +19,8 @@ enum Answer {
 }
 
 impl App {
-    /// How many documents have unsaved changes, the parked ones included.
-    ///
-    /// A rig's other displays are just as unsaved as the one on screen, and
-    /// a prompt that counted only the visible one would be a lie in exactly
-    /// the case the prompt exists for.
+    /// How many documents have unsaved changes, a rig's parked displays
+    /// included.
     pub(crate) fn unsaved(&self) -> usize {
         usize::from(self.dirty)
             + self
@@ -125,7 +115,7 @@ impl App {
                     self.close_now(ctx);
                 } else {
                     self.asking_close = false;
-                    self.status = format!("not closed: {}", self.status);
+                    self.status = format!("Not closed: {}", self.status);
                 }
             }
             Answer::Discard => self.close_now(ctx),
@@ -196,8 +186,8 @@ mod tests {
 
     #[test]
     fn a_scene_that_will_not_parse_is_not_saved_over_the_good_copy() {
-        // The other half of that branch: `save` refuses a broken document, so
-        // the prompt must stay open rather than close over unwritten work.
+        // `save` refuses a broken document, so "Save and close" must stay
+        // open rather than close over unwritten work.
         let dir = std::env::temp_dir().join(format!("copilot-close-bad-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("temp dir");

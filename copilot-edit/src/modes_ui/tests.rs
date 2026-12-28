@@ -34,5 +34,5 @@ fn a_failed_save_keeps_the_switch_question_and_reports_remaining_work() {
     app.save_and_switch(1);
     assert_eq!(app.switching, Some(1));
     assert!(app.dirty);
-    assert!(app.status.starts_with("not switched:"));
+    assert!(app.status.starts_with("Not switched:"));
 }

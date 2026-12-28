@@ -242,12 +242,14 @@ fn add_remove_undo_redo_and_done_are_working_toolbar_actions() {
 #[test]
 fn a_curve_session_can_undo_even_when_the_history_was_already_full() {
     let mut a = crate::tests::app(SCENE, "curve");
-    a.undo = (0..256).map(|i| format!("older snapshot {i}")).collect();
+    a.undo = (0..crate::history::UNDO_LIMIT)
+        .map(|i| format!("older snapshot {i}"))
+        .collect();
     a.start_curve(a.selected.unwrap(), Shape::Points, "points");
     let before = a.text.clone();
     let ctx = egui::Context::default();
     click_label(&mut a, &ctx, "Add point");
-    assert_eq!(a.undo.len(), 256);
+    assert_eq!(a.undo.len(), crate::history::UNDO_LIMIT);
     click_label(&mut a, &ctx, "Undo");
     assert_eq!(a.text, before);
     assert_eq!(a.curve.as_ref().unwrap().history_start, a.undo.len());
@@ -352,4 +354,126 @@ fn delete_does_not_take_a_focused_text_fields_key() {
         }],
     );
     assert_eq!(a.curve_handles().len(), 3);
+}
+
+#[test]
+fn the_view_is_framed_once_and_then_left_to_the_author() {
+    let mut a = crate::tests::app(SCENE, "curve");
+    a.start_curve(a.selected.unwrap(), Shape::Points, "points");
+    a.frame_curve((400, 400), (0, 0), (400.0, 400.0));
+    // The 200-pixel box fills the 400-point panel less its margin.
+    assert!((a.camera.zoom.unwrap() - 1.85).abs() < 0.01);
+    a.camera
+        .zoom_at((200.0, 200.0), 2.0, (400, 400), (0.0, 0.0), (400.0, 400.0));
+    let zoomed = a.camera;
+    a.frame_curve((400, 400), (0, 0), (400.0, 400.0));
+    assert_eq!(a.camera, zoomed);
+}
+
+const BLOCKS: &str = r##"{"width":400,"height":400,"root":{"type":"panel","rect":[0,0,400,400],"name":"root","children":[
+{"type":"panel","rect":[100,100,200,200],"name":"block","background":"#203040"},
+{"type":"metal","rect":[0,0,50,50],"name":"plate"}]}}"##;
+
+#[test]
+fn a_block_with_no_outline_starts_from_its_box_and_keeps_three_points() {
+    for name in ["block", "plate"] {
+        let mut a = crate::tests::app(BLOCKS, name);
+        let (shape, field) = {
+            let node = a.preview.tree.as_ref().unwrap().get(a.selected.unwrap());
+            Shape::of(&node.unwrap().kind).expect("a filled piece has an outline")
+        };
+        a.start_curve(a.selected.unwrap(), shape, field);
+        assert!(a.preview.error.is_none(), "{name}");
+        assert_eq!(a.curve_handles().len(), 4, "{name}");
+        // Opening the mode writes nothing; the first change writes it all.
+        assert!(!a.text.contains("points"), "{name}");
+
+        a.curve.as_mut().unwrap().picked = Some(0);
+        a.delete_curve_point();
+        assert_eq!(a.curve_handles().len(), 3, "{name}");
+        a.curve.as_mut().unwrap().picked = Some(0);
+        a.delete_curve_point();
+        assert_eq!(a.curve_handles().len(), 3, "{name}: cut below a shape");
+        assert!(a.preview.error.is_none(), "{name}");
+    }
+}
+
+#[test]
+fn a_corners_cut_stays_with_its_point_when_points_are_added_and_removed() {
+    use copilot::widget::outline::Corner;
+    let mut a = crate::tests::app(BLOCKS, "block");
+    a.start_curve(a.selected.unwrap(), Shape::Points, "points");
+    let points = a.curve_handles();
+    let mut corners = a.curve_corners().expect("a panel has corners");
+    corners[1] = Corner::Fillet(12);
+    corners[2] = Corner::Chamfer(6);
+    a.write_curve(&points, Some(&corners), None);
+    assert!(a.preview.error.is_none(), "{:?}", a.preview.error);
+    assert!(
+        a.text.contains(r#"{ "at": [1, 0], "fillet": 12 }"#),
+        "{}",
+        a.text
+    );
+    assert_eq!(a.curve_corners().unwrap(), corners);
+
+    // A point added after the first lands between it and the filleted one.
+    a.curve.as_mut().unwrap().picked = Some(0);
+    a.add_curve_point();
+    assert_eq!(
+        a.curve_corners().unwrap(),
+        [
+            Corner::Sharp,
+            Corner::Sharp,
+            Corner::Fillet(12),
+            Corner::Chamfer(6),
+            Corner::Sharp
+        ]
+    );
+    // Taking the filleted point out leaves the chamfer where it was.
+    a.curve.as_mut().unwrap().picked = Some(2);
+    a.delete_curve_point();
+    assert_eq!(
+        a.curve_corners().unwrap(),
+        [
+            Corner::Sharp,
+            Corner::Sharp,
+            Corner::Chamfer(6),
+            Corner::Sharp
+        ]
+    );
+    assert!(a.preview.error.is_none());
+}
+
+#[test]
+fn a_path_has_no_corners_to_cut() {
+    let a = editor();
+    assert!(a.curve_corners().is_none());
+}
+
+const OUTLINE: &str = r#"{"width":400,"height":400,"root":{"type":"panel","rect":[0,0,400,400],"name":"root","children":[
+{"type":"polygon","rect":[100,100,200,200],"name":"curve","points":[[0,0],[0.5,0],[1,0],[1,1],[0,1]]}]}}"#;
+
+#[test]
+fn several_points_are_selected_removed_and_nudged_together() {
+    let mut a = crate::tests::app(OUTLINE, "curve");
+    a.start_curve(a.selected.unwrap(), Shape::Points, "points");
+    let c = a.curve.as_mut().unwrap();
+    c.pick(Some(0));
+    c.toggle(1);
+    c.toggle(3);
+    c.toggle(1);
+    assert_eq!(c.chosen(), [0, 3]);
+    c.toggle(0);
+    assert_eq!(c.chosen(), [3]);
+    // Three of five would leave two, which encloses nothing.
+    c.pick(Some(0));
+    c.also = vec![1, 2];
+    a.delete_curve_point();
+    assert_eq!(a.curve_handles().len(), 5);
+    a.curve.as_mut().unwrap().also = vec![1];
+    a.delete_curve_point();
+    assert_eq!(a.curve_handles(), [(1.0, 0.0), (1.0, 1.0), (0.0, 1.0)]);
+    assert!(a.curve.as_ref().unwrap().chosen().is_empty());
+    a.undo();
+    assert_eq!(a.curve_handles().len(), 5);
 }

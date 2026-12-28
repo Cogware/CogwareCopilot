@@ -55,8 +55,7 @@ impl App {
     /// Set how many pins display `d` has.
     ///
     /// Lowering it unwires every pin past the new count, because a rig that
-    /// lists pin 9 on an eight-pin display will not open at all. The dialog
-    /// says how many that is before it asks.
+    /// lists pin 9 on an eight-pin display will not open at all.
     pub(crate) fn set_pin_count(&mut self, d: usize, count: u8) -> Result<(), String> {
         if count > MAX_PINS {
             return Err(format!("a display cannot have more than {MAX_PINS} pins"));
@@ -127,7 +126,7 @@ impl App {
             },
         };
         self.commit_rig_pins(text)?;
-        self.status = format!("logical pin {} mapping updated", draft.pin);
+        self.status = format!("Logical pin {} mapping updated", draft.pin);
         Ok(())
     }
 
@@ -147,7 +146,7 @@ impl App {
         )
         .ok_or("could not take that pin off the rig")?;
         self.commit_rig_pins(text)?;
-        self.status = format!("logical pin {n} mapping removed");
+        self.status = format!("Logical pin {n} mapping removed");
         Ok(())
     }
 
@@ -195,13 +194,10 @@ impl App {
             .ok_or_else(|| "no rig is open".into())
     }
 
-    /// Write `text` as the rig and re-read it.
+    /// Write `text` as the rig, refusing it with the file untouched if it no
+    /// longer parses.
     ///
-    /// The re-parse is the check, exactly as it is for a mode edit: a splice
-    /// that produced something the rig parser will not take is refused here,
-    /// with the file on disk left as it was. Unlike a mode edit, nothing
-    /// reloads: a pin map changes no scene and no display is showing anything
-    /// different because of it.
+    /// No scene reloads: a pin map changes nothing a display is showing.
     fn commit_rig_pins(&mut self, text: String) -> Result<(), String> {
         let rig =
             copilot::rig::parse(&text).map_err(|e| format!("that would break the rig: {e:?}"))?;

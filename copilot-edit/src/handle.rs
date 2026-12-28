@@ -11,14 +11,21 @@ use copilot::{Point, Rect};
 pub enum Handle {
     /// The whole widget: a drag moves it.
     Body,
-    /// One of the eight edge or corner handles.
+    /// The top-left corner.
     TopLeft,
+    /// The top edge.
     Top,
+    /// The top-right corner.
     TopRight,
+    /// The left edge.
     Left,
+    /// The right edge.
     Right,
+    /// The bottom-left corner.
     BottomLeft,
+    /// The bottom edge.
     Bottom,
+    /// The bottom-right corner.
     BottomRight,
 }
 
@@ -37,7 +44,6 @@ pub fn hit_handle(rect: Rect, point: Point, grab: i32) -> Option<Handle> {
     let mid_x = left + w / 2;
     let mid_y = top + h / 2;
 
-    // Anchor points for each handle, in test order (corners first, then edges).
     let anchors: &[(Handle, i32, i32)] = &[
         (Handle::TopLeft, left, top),
         (Handle::TopRight, right, top),
@@ -66,87 +72,39 @@ pub fn hit_handle(rect: Rect, point: Point, grab: i32) -> Option<Handle> {
     None
 }
 
-/// Apply a drag of (dx, dy) on `handle` to `rect`.
-///
-/// Returns the new rectangle. Width and height never go below 1.
+/// Apply a drag of (dx, dy) on `handle` to `rect`. A dragged edge stops one
+/// pixel short of the edge opposite, which stays where it is.
 pub fn resize(rect: Rect, handle: Handle, dx: i32, dy: i32) -> Rect {
-    let mut x = rect.left();
-    let mut y = rect.top();
-    let mut w = rect.size.w as i32;
-    let mut h = rect.size.h as i32;
+    use Handle::*;
+    let (mut x, mut y) = (rect.left(), rect.top());
+    let (mut w, mut h) = (rect.size.w as i32, rect.size.h as i32);
 
     match handle {
-        Handle::Body => {
-            x = x.saturating_add(dx);
-            y = y.saturating_add(dy);
-        }
-        Handle::TopLeft => {
-            // Left edge moves by dx; top edge moves by dy.
-            let new_w = w.saturating_sub(dx);
-            let new_h = h.saturating_sub(dy);
-            let clamped_w = new_w.max(1);
-            let clamped_h = new_h.max(1);
-            // Keep the right and bottom edges fixed.
-            x = (x + w).saturating_sub(clamped_w);
-            y = (y + h).saturating_sub(clamped_h);
-            w = clamped_w;
-            h = clamped_h;
-        }
-        Handle::Top => {
-            // Top edge moves by dy.
-            let new_h = h.saturating_sub(dy);
-            let clamped_h = new_h.max(1);
-            y = (y + h).saturating_sub(clamped_h);
-            h = clamped_h;
-        }
-        Handle::TopRight => {
-            // Right edge moves by dx; top edge moves by dy.
-            let new_w = w.saturating_add(dx);
-            let new_h = h.saturating_sub(dy);
-            let clamped_w = new_w.max(1);
-            let clamped_h = new_h.max(1);
-            y = (y + h).saturating_sub(clamped_h);
-            w = clamped_w;
-            h = clamped_h;
-        }
-        Handle::Left => {
-            // Left edge moves by dx.
-            let new_w = w.saturating_sub(dx);
-            let clamped_w = new_w.max(1);
-            x = (x + w).saturating_sub(clamped_w);
-            w = clamped_w;
-        }
-        Handle::Right => {
-            // Right edge moves by dx.
-            let new_w = w.saturating_add(dx);
-            w = new_w.max(1);
-        }
-        Handle::BottomLeft => {
-            // Left edge moves by dx; bottom edge moves by dy.
-            let new_w = w.saturating_sub(dx);
-            let new_h = h.saturating_add(dy);
-            let clamped_w = new_w.max(1);
-            let clamped_h = new_h.max(1);
-            x = (x + w).saturating_sub(clamped_w);
-            w = clamped_w;
-            h = clamped_h;
-        }
-        Handle::Bottom => {
-            // Bottom edge moves by dy.
-            let new_h = h.saturating_add(dy);
-            h = new_h.max(1);
-        }
-        Handle::BottomRight => {
-            // Right edge moves by dx; bottom edge moves by dy.
-            let new_w = w.saturating_add(dx);
-            let new_h = h.saturating_add(dy);
-            w = new_w.max(1);
-            h = new_h.max(1);
-        }
+        Body => x = x.saturating_add(dx),
+        TopLeft | Left | BottomLeft => (x, w) = drag_near(x, w, dx),
+        TopRight | Right | BottomRight => w = drag_far(w, dx),
+        Top | Bottom => {}
+    }
+    match handle {
+        Body => y = y.saturating_add(dy),
+        TopLeft | Top | TopRight => (y, h) = drag_near(y, h, dy),
+        BottomLeft | Bottom | BottomRight => h = drag_far(h, dy),
+        Left | Right => {}
     }
 
-    // Convert back to u32 for the constructor; sizes are guaranteed >= 1.
+    // Both lengths are at least 1 by now, so the casts cannot wrap.
     Rect::new(x, y, w as u32, h as u32)
+}
+
+/// Move the edge at `pos` by `d`, keeping the far edge `len` away fixed.
+fn drag_near(pos: i32, len: i32, d: i32) -> (i32, i32) {
+    let clamped = len.saturating_sub(d).max(1);
+    ((pos + len).saturating_sub(clamped), clamped)
+}
+
+/// Move the far edge of a span `len` long by `d`.
+fn drag_far(len: i32, d: i32) -> i32 {
+    len.saturating_add(d).max(1)
 }
 
 #[cfg(test)]
@@ -201,8 +159,6 @@ mod tests {
         assert_eq!(hit_handle(R, at(100 + 3, 100), 4), Some(Handle::TopLeft));
         assert_eq!(hit_handle(R, at(100 - 3, 100), 4), Some(Handle::TopLeft));
     }
-
-    // --- resize ---
 
     #[test]
     fn the_body_moves_without_resizing() {
@@ -288,8 +244,13 @@ mod tests {
             Handle::Left,
             Handle::Bottom,
         ] {
-            let _ = resize(R, h, i32::MAX, i32::MAX);
-            let _ = resize(R, h, i32::MIN, i32::MIN);
+            for d in [i32::MAX, i32::MIN] {
+                let out = resize(R, h, d, d);
+                assert!(
+                    out.size.w >= 1 && out.size.h >= 1,
+                    "{h:?} by {d} left {out:?}"
+                );
+            }
         }
     }
 }

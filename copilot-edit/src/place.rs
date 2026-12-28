@@ -1,13 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Putting a widget somewhere exact in its parent.
 //!
-//! Dragging with snapping gets a widget onto a line it can see. This is for
-//! the times that is not good enough: a centred readout has to be centred
-//! because it was centred, not because it was dragged until the guide
-//! appeared and then left alone. The difference shows the first time the
-//! parent is resized.
-//!
-//! Geometry only, so it can be tested without a window.
+//! Dragging with snapping gets a widget onto a line it can see; this is for
+//! when the position has to be exact by construction, such as a centred
+//! readout. Geometry only, so it can be tested without a window.
 
 use copilot::{Rect, Size};
 
@@ -32,30 +28,29 @@ pub enum Placement {
     FillY,
 }
 
-/// Place `rect` inside a parent of `parent` size.
-///
-/// The parent is a size rather than a rect because a child's rect is already
-/// parent-relative: the parent's own position is not part of this sum, and
-/// passing it in is an invitation to add it twice.
+/// Place `rect` inside a parent of `parent` size; a size because a child's
+/// rect is already parent-relative.
 ///
 /// A widget wider than its parent centres to a negative left edge rather than
-/// being clamped to zero. Clamping would silently turn "centre this" into
-/// "put this at the left", which is a different instruction, and the author
-/// asked for the first one.
+/// being clamped, which would turn "centre this" into "put this at the left".
 #[must_use]
 pub fn place(rect: Rect, parent: Size, how: Placement) -> Rect {
-    let (pw, ph) = (parent.w as i32, parent.h as i32);
-    let (w, h) = (rect.size.w as i32, rect.size.h as i32);
+    // In i64 and saturated: a size is a `u32`, and narrowing one to `i32`
+    // before the subtraction turns a huge parent into a negative one.
+    let gap = |outer: u32, inner: u32, share: i64| {
+        ((i64::from(outer) - i64::from(inner)) / share)
+            .clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32
+    };
     let (mut x, mut y) = (rect.left(), rect.top());
     let (mut nw, mut nh) = (rect.size.w, rect.size.h);
 
     match how {
         Placement::Left => x = 0,
-        Placement::CenterX => x = (pw - w) / 2,
-        Placement::Right => x = pw - w,
+        Placement::CenterX => x = gap(parent.w, rect.size.w, 2),
+        Placement::Right => x = gap(parent.w, rect.size.w, 1),
         Placement::Top => y = 0,
-        Placement::CenterY => y = (ph - h) / 2,
-        Placement::Bottom => y = ph - h,
+        Placement::CenterY => y = gap(parent.h, rect.size.h, 2),
+        Placement::Bottom => y = gap(parent.h, rect.size.h, 1),
         Placement::FillX => {
             x = 0;
             nw = parent.w;
@@ -173,6 +168,10 @@ mod tests {
         ] {
             let _ = place(R, none, how);
         }
+        // Forty wide in nothing at all: twenty hangs off either side.
+        assert_eq!(place(R, none, Placement::CenterX).left(), -20);
+        assert_eq!(place(R, none, Placement::Right).left(), -40);
+        assert_eq!(place(R, none, Placement::FillX).size.w, 0);
     }
 
     #[test]
@@ -181,8 +180,13 @@ mod tests {
             w: u32::MAX,
             h: u32::MAX,
         };
-        for how in [Placement::CenterX, Placement::Right, Placement::FillX] {
-            let _ = place(R, huge, how);
-        }
+        // (4294967295 - 40) / 2, which still fits a coordinate.
+        assert_eq!(place(R, huge, Placement::CenterX).left(), 2_147_483_627);
+        assert!(
+            place(R, huge, Placement::Right).left() > 0,
+            "the right edge of an enormous parent is not to the left of it"
+        );
+        let filled = place(R, huge, Placement::FillX);
+        assert_eq!((filled.left(), filled.size.w), (0, u32::MAX));
     }
 }

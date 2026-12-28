@@ -4,6 +4,10 @@
 use super::ui::WARN;
 use super::watch::{self, Reading, Watch};
 
+/// How old the oldest display report may be before the panel warns of it.
+const STALE_AFTER_S: u64 = 5;
+
+/// Draw the controller's status, its gauge readings and each display's report.
 pub(super) fn show(ui: &mut egui::Ui, watch: &Watch, all: &mut bool) {
     if let Some((status, age)) = watch.latest() {
         ui.horizontal(|ui| {
@@ -107,7 +111,7 @@ pub(super) fn show(ui: &mut egui::Ui, watch: &Watch, all: &mut bool) {
                     }
                 });
             if let Some((_, _, oldest)) = watch.health().iter().min_by_key(|(_, _, at)| *at)
-                && oldest.elapsed().as_secs() > 5
+                && oldest.elapsed().as_secs() > STALE_AFTER_S
             {
                 ui.colored_label(
                     WARN,
@@ -121,6 +125,7 @@ pub(super) fn show(ui: &mut egui::Ui, watch: &Watch, all: &mut bool) {
     }
 }
 
+/// One subsystem's state as a coloured word.
 fn lamp(ui: &mut egui::Ui, name: &str, on: bool) {
     let color = if on {
         egui::Color32::from_rgb(63, 185, 80)
