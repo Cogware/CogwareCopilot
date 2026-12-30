@@ -1,11 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! The example cluster scene, from its file to pixels.
+//! A small cluster scene, from its file to pixels.
 
 use super::*;
 
-/// The same file the simulator opens, compiled in so the test cannot drift
-/// from the example anyone is told to run.
-const SCENE: &str = include_str!("../../../examples/cluster.scene");
+const SCENE: &str = include_str!("../scenes/cluster.scene");
 
 fn render() -> MemorySurface {
     let doc = copilot::scene::parse(SCENE).expect("the example scene must parse");

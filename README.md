@@ -6,13 +6,23 @@ format, drawn with dirty-rectangle rendering, and rendered identically on a
 desktop simulator and on real hardware.
 
 ```
-cargo run -p copilot-sim  -- examples/cluster.scene    # watch it, hot-reloads on save
+cargo run -p copilot-sim  -- examples/c4/c4.scene      # watch it, hot-reloads on save
 cargo run -p copilot-sim  -- --rig examples/touch.rig examples/touch.scene  # poke it: the mouse is the finger
-cargo run --release -p copilot-sim -- --sweep examples/cluster.scene  # time it: every reading swept, no window
-cargo run -p copilot-edit -- examples/cluster.scene    # edit it
-cargo run -p copilot-edit -- examples/z31.rig          # edit a car's three screens at once
+cargo run --release -p copilot-sim -- --sweep examples/c4/c4.scene  # time it: every reading swept, no window
+cargo run -p copilot-edit -- examples/c4/c4.scene      # edit it
 cargo run -p copilot-edit -- examples/touch.rig        # pages, tell-tales and the pins behind them
 ```
+
+Three factory digital clusters are drawn at 2400x900 as whole examples, each
+with the fonts it is lettered in, and the editor opens them from **File >
+Examples**:
+
+![Chevrolet Corvette C4, 1984-89](examples/pictures/c4.png)
+![Nissan 300ZX Z31, 1984](examples/pictures/z31.png)
+![Nissan Maxima, 1987](examples/pictures/maxima.png)
+
+The lettering is cut from Michroma and Liberation Sans, both under the SIL
+Open Font Licence, which is beside the fonts.
 
 ## Editing a scene
 
@@ -357,8 +367,8 @@ creates a scene file per display; removing one retains its scene files. Every
 display names a scene for every mode: a mode with no scene is an error rather
 than a fallback, because a car in track mode with a blank gauge is the failure
 the file exists to rule out. Switching modes at speed is CogwareCan's job — this crate only makes the
-files carry it. `examples/z31.rig` is a cluster and two round gauges in three
-modes.
+files carry it. `copilot/tests/scenes/z31.rig` is a cluster and two round
+gauges in three modes.
 
 ## Using it
 
@@ -386,9 +396,9 @@ copilot::render::frame(&mut surface, &mut scene.tree, resources);
 `frame` asks the backend whether the last frame's pixels are still there and
 repaints either the damage or the screen accordingly.
 
-`examples/cluster.scene` is a working instrument cluster; `copilot/tests/`
-renders it headless and asserts on pixels, and checks that every scene in
-`examples/z31.rig` binds against the real gauge table.
+`examples/` holds working instrument clusters; `copilot/tests/` renders scenes
+of its own headless and asserts on pixels, and checks that every scene in
+`copilot/tests/scenes/z31.rig` binds against the real gauge table.
 
 ## Building
 

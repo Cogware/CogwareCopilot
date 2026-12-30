@@ -10,7 +10,7 @@ use crate::{App, inspect, kind_name};
 
 use super::ruler_rows::{self, RulerEdit};
 use super::section::section;
-use super::{depth_rows, extras, fields, layout_rows, print_rows, typeface_rows};
+use super::{depth_rows, extras, fields, layout_rows, print_rows, shine_rows, typeface_rows};
 
 impl App {
     /// The selected widget's properties: its rect, its name, and the fields
@@ -111,6 +111,7 @@ impl App {
         let mut shape_curve = None;
         let mut touch_edit = None;
         let mut ruler_edit = None;
+        let mut source_edit = None;
 
         let asset = self.asset_note(kind);
         if fields::has(kind, "Content") || asset.is_some() {
@@ -148,6 +149,11 @@ impl App {
                         node.rect,
                         own.unwrap_or(node.rect),
                     );
+                }
+                if let copilot::widget::Kind::Reflection(look) = kind
+                    && let Some(tree) = self.preview.tree.as_ref()
+                {
+                    source_edit = shine_rows::row(ui, look, tree);
                 }
                 if let Some((text, missing)) = &asset {
                     if *missing {
@@ -268,9 +274,12 @@ impl App {
             .map_or(copilot::widget::shadow::Depth::NONE, |t| t.depth(id));
         // Open once any of it is in use, so what is set is never hidden.
         let lit = shadow.is_some() || depth != copilot::widget::shadow::Depth::NONE;
-        section(ui, "Light and depth", lit, |ui| {
-            note(depth_rows::rows(ui, shadow, depth));
-        });
+        // A reflection is light already, and gives off and stops none.
+        if !matches!(kind, copilot::widget::Kind::Reflection(_)) {
+            section(ui, "Light and depth", lit, |ui| {
+                note(depth_rows::rows(ui, shadow, depth));
+            });
+        }
         // Folded until wanted: a widget is far more often something that
         // shows a reading than something that is pressed.
         let pressed = self
@@ -311,6 +320,11 @@ impl App {
         match font_edit {
             Some(Some(name)) => return self.set_field_of(id, None, "font", &name),
             Some(None) => return self.unset_field_of(id, "font"),
+            None => {}
+        }
+        match source_edit {
+            Some(Some(name)) => return self.set_field_of(id, None, "of", &name),
+            Some(None) => return self.unset_field_of(id, "of"),
             None => {}
         }
         if let Some((z, g)) = zone_edit {

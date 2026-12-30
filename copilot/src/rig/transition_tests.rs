@@ -14,7 +14,7 @@ pub(super) fn rig_with(extra: &str) -> Result<Rig, RigError> {
 
 #[test]
 fn the_example_rig_names_its_transition() {
-    let rig = parse(include_str!("../../../examples/z31.rig")).unwrap();
+    let rig = parse(include_str!("../../tests/scenes/z31.rig")).unwrap();
     assert_eq!(rig.transition, Transition::Slide(Edge::Left));
     assert_eq!(rig.transition_ms, 250);
 }

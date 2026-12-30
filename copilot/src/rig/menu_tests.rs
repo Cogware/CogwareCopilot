@@ -4,7 +4,7 @@
 use super::*;
 use crate::menu::{Button, Item, Value};
 
-const RIG: &str = include_str!("../../../examples/z31.rig");
+const RIG: &str = include_str!("../../tests/scenes/z31.rig");
 
 #[test]
 fn the_example_rig_carries_its_menus() {

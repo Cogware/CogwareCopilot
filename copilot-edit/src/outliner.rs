@@ -23,6 +23,7 @@ mod properties;
 mod ruler_rows;
 mod scene_rows;
 mod section;
+mod shine_rows;
 pub(crate) mod typeface;
 mod typeface_rows;
 

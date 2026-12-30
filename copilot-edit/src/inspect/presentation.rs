@@ -9,6 +9,7 @@ pub(crate) fn field(kind: &Kind, key: &str) -> (&'static str, &'static str, &'st
         .or_else(|| super::lamp::field(kind, key))
         .or_else(|| super::rule::field(kind, key))
         .or_else(|| super::drawn::field(kind, key))
+        .or_else(|| super::shine::field(kind, key))
     {
         return found;
     }
@@ -200,7 +201,7 @@ pub(crate) fn group(key: &str) -> &'static str {
         | "accent" | "accent_track" | "stroke" | "color_to" | "fade_to" | "selected"
         | "editing" | "light" | "dark" | "edge" | "recess_color" | "bulb" | "grain" | "sheen"
         | "drum" | "decimal_color" | "decimal_drum" | "shade" | "label_color" | "border"
-        | "ghosts" | "backing" => "Appearance",
+        | "ghosts" | "backing" | "strength" | "fade" | "blur" | "tint" => "Appearance",
         "warn" | "warn_stroke" | "warn_fill" | "danger" | "danger_stroke" | "danger_fill" => {
             "Thresholds"
         }
@@ -210,7 +211,7 @@ pub(crate) fn group(key: &str) -> &'static str {
 
 /// A displayed choice; serialisation still uses the original word.
 pub(crate) fn choice(word: &str) -> &str {
-    if let Some(found) = super::lamp::choice(word) {
+    if let Some(found) = super::lamp::choice(word).or_else(|| super::shine::choice(word)) {
         return found;
     }
     match word {

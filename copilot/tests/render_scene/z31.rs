@@ -5,7 +5,7 @@ use super::*;
 
 /// The Z31 wired to the bus: the same panel with each instrument bound to
 /// the gauge it reads, for the cluster at node 0x01.
-const Z31_NORMAL: &str = include_str!("../../../examples/z31-normal.scene");
+const Z31_NORMAL: &str = include_str!("../scenes/z31-normal.scene");
 
 #[test]
 fn the_wired_z31_binds_every_instrument_it_labels() {
@@ -50,7 +50,7 @@ fn the_wired_z31_binds_every_instrument_it_labels() {
 /// files name each other and a rig is only as good as the set on the card.
 #[test]
 fn the_example_rig_and_all_its_scenes_agree() {
-    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../examples");
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/scenes");
     let text = std::fs::read_to_string(dir.join("z31.rig")).expect("z31.rig");
     let rig = copilot::rig::parse(&text).expect("the rig parses");
     assert_eq!(rig.modes, ["normal", "sport", "track"]);
@@ -155,13 +155,9 @@ fn a_display_ticks_animations_then_lays_the_bus_over_them() {
     assert_eq!(px(&s, 10, 5), px(&s, 30, 5));
 }
 
-/// The Z31 replica that ships on the SD card, rendered headless.
-///
-/// The scene lives in this tree, beside the other examples, because it is
-/// written entirely in copilot widgets and this is where the renderer that
-/// draws it is tested. digidash copies it to the boot partition; a scene the
-/// board is meant to boot into must not be able to stop parsing unnoticed.
-const Z31: &str = include_str!("../../../examples/z31.scene");
+/// A full 2400x900 panel lettered in the built-in font, so it needs no file
+/// beside it.
+const Z31: &str = include_str!("../scenes/z31.scene");
 
 #[test]
 fn the_z31_replica_builds_and_draws() {

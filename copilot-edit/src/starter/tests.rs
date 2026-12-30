@@ -3,93 +3,51 @@
 
 use super::*;
 
-/// The examples are compiled in, so a scene that stops parsing takes the
-/// editor's Examples menu with it silently. This is what makes that loud.
+/// Open an example the way the menu does.
+fn opened(label: &str) -> crate::App {
+    let (label, _, files) = EXAMPLES
+        .iter()
+        .find(|(l, _, _)| l.starts_with(label))
+        .expect("the example");
+    let mut a = crate::App::new(None, &[]);
+    a.open_example(label, files);
+    a
+}
+
+/// Remove what opening an example unpacked.
+fn clear(a: &crate::App) {
+    let dir = a.path.as_ref().and_then(|p| p.parent()).expect("unpacked");
+    std::fs::remove_dir_all(dir).expect("remove the unpacked example");
+}
+
+/// The examples are compiled in, so a scene that stops parsing, or a font
+/// left out of the list, takes the editor's Examples menu with it silently.
 #[test]
-fn every_example_parses_and_builds() {
-    let build = |label: &str, text: &str| {
-        let doc = copilot::scene::parse(text)
-            .unwrap_or_else(|e| panic!("the {label} example does not parse: {e:?}"));
-        let scene = copilot::scene::build_scene(&doc)
-            .unwrap_or_else(|e| panic!("the {label} example does not build: {e:?}"));
-        assert!(
-            scene.tree.len() > 1,
-            "the {label} example built an empty tree"
-        );
-        assert!(
-            scene.requests.is_empty(),
-            "the {label} example wants an asset, which a compiled-in copy \
-             has no directory to find"
-        );
-        scene
-    };
-    for (label, hint, ex) in EXAMPLES {
+fn every_example_opens_with_everything_it_names() {
+    for (label, hint, files) in EXAMPLES {
         assert!(!hint.is_empty(), "the {label} example has no description");
-        match ex {
-            Example::Scene(text) => {
-                build(label, text);
-            }
-            Example::Rig(files) => {
-                let (_, rig_text) = files
-                    .iter()
-                    .find(|(n, _)| n.ends_with(".rig"))
-                    .unwrap_or_else(|| panic!("the {label} example has no rig"));
-                let rig = copilot::rig::parse(rig_text)
-                    .unwrap_or_else(|e| panic!("the {label} rig does not parse: {e:?}"));
-                for d in &rig.displays {
-                    for (m, scene) in d.scenes.iter().enumerate() {
-                        let (_, text) = files
-                            .iter()
-                            .find(|(n, _)| n == scene)
-                            .unwrap_or_else(|| panic!("{label}: {scene} is not packed"));
-                        let s = build(&format!("{label} / {scene}"), text);
-                        assert_eq!(rig.check(d.node, m, &s), Ok(()), "{scene}");
-                    }
-                }
-            }
-        }
+        let mut a = crate::App::new(None, &[]);
+        a.open_example(label, files);
+        assert!(a.preview.error.is_none(), "{label}: {:?}", a.preview.error);
+        assert!(
+            a.preview.missing.is_empty(),
+            "{label} lacks {:?}",
+            a.preview.missing
+        );
+        assert!(!a.preview.bindings.is_empty(), "{label} binds nothing");
+        assert!(!a.dirty, "unpacked files are saved files");
+        assert!(a.undo.is_empty() && a.redo.is_empty());
+        clear(&a);
     }
 }
 
 #[test]
-fn opening_an_example_leaves_nowhere_to_save_over() {
-    let (label, text) = EXAMPLES
-        .iter()
-        .find_map(|(l, _, e)| match e {
-            Example::Scene(t) => Some((*l, *t)),
-            Example::Rig(_) => None,
-        })
-        .expect("a scene example");
-    let mut a = crate::App::new(None, &[]);
-    a.path = Some("somewhere.scene".into());
-    a.checkpoint();
-    a.open_example(label, &Example::Scene(text));
-    assert!(
-        a.path.is_none(),
-        "Ctrl+S must ask, not overwrite the example"
-    );
-    assert!(a.undo.is_empty() && a.redo.is_empty());
-    assert!(a.dirty, "an example is not saved anywhere yet");
-    assert!(a.preview.error.is_none(), "{:?}", a.preview.error);
-    assert_eq!(a.text, text);
-}
-
-#[test]
-fn the_rig_example_opens_as_a_rig_of_three() {
-    let (label, _, ex) = EXAMPLES
-        .iter()
-        .find(|(_, _, e)| matches!(e, Example::Rig(_)))
-        .expect("a rig example");
-    let mut a = crate::App::new(None, &[]);
-    a.open_example(label, ex);
-    let rig = a.rig.as_ref().unwrap_or_else(|| panic!("{}", a.status));
-    assert_eq!(rig.docs.len(), 3);
-    assert_eq!(rig.rig.modes.len(), 3);
-    assert!(a.preview.error.is_none(), "{:?}", a.preview.error);
-    for d in rig.docs.iter().skip(1) {
-        assert!(d.preview.error.is_none(), "{:?}", d.preview.error);
-    }
-    assert!(!a.dirty, "unpacked files are saved files");
+fn an_unpacked_example_is_told_from_a_file_of_ones_own() {
+    let a = opened("Nissan Maxima");
+    assert!(is_unpacked(a.path.as_deref().expect("a path")));
+    assert!(!is_unpacked(std::path::Path::new("/home/me/maxima.scene")));
+    assert!(!is_unpacked(&std::env::temp_dir().join("maxima.scene")));
+    clear(&a);
 }
 
 #[test]
@@ -98,12 +56,7 @@ fn the_touchscreen_example_opens_the_way_the_menu_opens_it() {
     // unpacked to a directory, the rig read from there, the scene found
     // beside it. Parsing the strings proves the files are good; this
     // proves the editor can get to them.
-    let (label, _, ex) = EXAMPLES
-        .iter()
-        .find(|(l, _, _)| l.starts_with("Touchscreen"))
-        .expect("the touchscreen example");
-    let mut a = crate::App::new(None, &[]);
-    a.open_example(label, ex);
+    let a = opened("Touchscreen");
 
     let rig = a.rig.as_ref().unwrap_or_else(|| panic!("{}", a.status));
     assert_eq!(rig.docs.len(), 1, "one screen");
@@ -138,15 +91,9 @@ fn the_touchscreen_example_still_shows_what_it_is_for() {
     // An example is a claim about what the toolkit does. Without this,
     // the pager or the pins could quietly fall out of it and the only
     // thing that would notice is somebody opening the menu to learn.
-    let (_, _, ex) = EXAMPLES
-        .iter()
-        .find(|(l, _, _)| l.starts_with("Touchscreen"))
-        .expect("the touchscreen example");
-    let Example::Rig(files) = ex else {
-        panic!("it has to be a rig: the menus and the pins live there");
-    };
-    let rig = copilot::rig::parse(files[0].1).expect("the rig must parse");
-    let doc = copilot::scene::parse(files[1].1).expect("the scene must parse");
+    let text = |i: usize| std::str::from_utf8(TOUCH_RIG[i].1).expect("text");
+    let rig = copilot::rig::parse(text(0)).expect("the rig must parse");
+    let doc = copilot::scene::parse(text(1)).expect("the scene must parse");
     let scene = copilot::scene::build_scene(&doc).expect("it must build");
 
     // Pages you swipe between, without the bus being told.

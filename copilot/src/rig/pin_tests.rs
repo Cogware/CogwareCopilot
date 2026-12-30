@@ -58,7 +58,7 @@ fn a_pin_the_display_does_not_have_names_the_display_that_claimed_it() {
 fn the_example_rigs_loom_is_wired_to_things_the_spec_has() {
     // The same file anyone is told to open, so the example cannot drift
     // from what the format accepts.
-    let rig = parse(include_str!("../../../examples/z31.rig")).unwrap();
+    let rig = parse(include_str!("../../tests/scenes/z31.rig")).unwrap();
     let pins = &rig.display(0x01).expect("the cluster").pins;
     assert_eq!(pins.count(), 8);
     assert_eq!(
@@ -79,6 +79,6 @@ fn the_example_rigs_loom_is_wired_to_things_the_spec_has() {
 
 #[test]
 fn the_other_displays_in_the_example_declare_no_pins() {
-    let rig = parse(include_str!("../../../examples/z31.rig")).unwrap();
+    let rig = parse(include_str!("../../tests/scenes/z31.rig")).unwrap();
     assert!(rig.display(0x02).expect("the map gauge").pins.is_empty());
 }

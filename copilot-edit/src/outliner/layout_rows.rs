@@ -60,30 +60,33 @@ pub(super) fn rows(
             if let Some(g) = changed {
                 edit = Some(("rect", format!("[{x}, {y}, {w}, {h}]"), g));
             }
-            ui.label("Lean").on_hover_text(
-                "Tips the widget over inside its box, as the bars of an eighties digital dash \
+            // A reflection lies as the surface it is in does.
+            if !matches!(node.kind, copilot::widget::Kind::Reflection(_)) {
+                ui.label("Lean").on_hover_text(
+                    "Tips the widget over inside its box, as the bars of an eighties digital dash \
                  lean, up to 60° either way. The room comes out of its width. Goes to \
                  everything selected.",
-            );
-            let mut lean = i32::from(node.lean);
-            let most = f64::from(copilot::render::lean::MAX_LEAN);
-            let leaned = controls::number(ui, &mut lean, 1.0, "°", Some((-most, most)));
-            if committed(&leaned) {
-                edit = Some(("lean", lean.to_string(), gesture(&leaned)));
-            }
-            ui.end_row();
-            ui.label("Rotate").on_hover_text(
-                "Turns the widget about the middle of its box, clockwise, in whole degrees: a \
+                );
+                let mut lean = i32::from(node.lean);
+                let most = f64::from(copilot::render::lean::MAX_LEAN);
+                let leaned = controls::number(ui, &mut lean, 1.0, "°", Some((-most, most)));
+                if committed(&leaned) {
+                    edit = Some(("lean", lean.to_string(), gesture(&leaned)));
+                }
+                ui.end_row();
+                ui.label("Rotate").on_hover_text(
+                    "Turns the widget about the middle of its box, clockwise, in whole degrees: a \
                  bank of bars set at an angle, a word up the side of a gauge. Position, size \
                  and the outline shown here are of the widget before it is turned. Goes to \
                  everything selected.",
-            );
-            let mut degrees = i32::from(turn.degrees);
-            let turned = controls::number(ui, &mut degrees, 1.0, "°", Some((-360.0, 360.0)));
-            if committed(&turned) {
-                edit = Some(("rotate", degrees.to_string(), gesture(&turned)));
+                );
+                let mut degrees = i32::from(turn.degrees);
+                let turned = controls::number(ui, &mut degrees, 1.0, "°", Some((-360.0, 360.0)));
+                if committed(&turned) {
+                    edit = Some(("rotate", degrees.to_string(), gesture(&turned)));
+                }
+                ui.end_row();
             }
-            ui.end_row();
             // What a widget does to what is inside it, offered where there
             // is something inside or it is already set.
             let holds = !node.children.is_empty();

@@ -66,7 +66,7 @@ impl Surface for Counting {
 /// readout under the hub. The cluster scene is bars and panels and reaches no
 /// shape hook at all, which is precisely why the counting tests below use
 /// this one instead.
-const DIAL_SCENE: &str = include_str!("../../../examples/gauge-left-normal.scene");
+const DIAL_SCENE: &str = include_str!("../scenes/gauge-left-normal.scene");
 
 fn count(shapes: bool, rects: bool) -> Counting {
     let doc = copilot::scene::parse(DIAL_SCENE).expect("the dial scene must parse");

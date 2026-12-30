@@ -73,6 +73,11 @@ fn measures(kind: &Kind) -> &'static [(&'static str, Measure)] {
             ("width", Measure::Thickness),
             ("major_width", Measure::Thickness),
         ],
+        Kind::Reflection(_) => &[
+            ("offset_x", Measure::Shift),
+            ("offset_y", Measure::Shift),
+            ("blur", Measure::Thickness),
+        ],
         Kind::Frame { .. } => &[
             ("width", Measure::Thickness),
             ("radius", Measure::Thickness),

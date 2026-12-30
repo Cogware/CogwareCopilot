@@ -15,6 +15,7 @@ use crate::preview::Preview;
 mod hold;
 mod readout;
 mod ruler;
+mod shine;
 
 /// One thing worth looking at.
 #[derive(Clone, Debug, PartialEq)]
@@ -81,6 +82,7 @@ pub(crate) fn scene_findings(preview: &Preview) -> Vec<Said> {
             .into_iter()
             .chain(hold::finding(tree, id))
             .chain(readout::finding(tree, id))
+            .chain(shine::finding(tree, id))
         {
             out.push((widget(), said, false));
         }

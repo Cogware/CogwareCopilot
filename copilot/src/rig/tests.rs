@@ -165,7 +165,7 @@ fn a_scene_on_the_wrong_node_is_caught() {
 
 #[test]
 fn every_prefix_of_the_example_rig_is_handled_without_panicking() {
-    let rig = include_str!("../../../examples/z31.rig");
+    let rig = include_str!("../../tests/scenes/z31.rig");
     for end in (0..rig.len()).filter(|i| rig.is_char_boundary(*i)) {
         let _ = parse(&rig[..end]);
     }

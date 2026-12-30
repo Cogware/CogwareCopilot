@@ -36,11 +36,17 @@ impl App {
     /// Add a new widget of `kind` in the middle of what the canvas is
     /// showing, and select it.
     pub(crate) fn add_child(&mut self, kind: &str) {
-        let Some((into, at)) = self.landing() else {
+        let beside = kind.starts_with("shine:").then(|| self.shiny_place(kind));
+        let beside = beside.flatten();
+        let Some((into, at)) = beside.map(|b| b.0).or_else(|| self.landing()) else {
             self.status = "The scene has an error; fix it before adding widgets.".into();
             return;
         };
-        let text = self.placed(into, &starter_widget(kind));
+        let mut text = self.placed(into, &starter_widget(kind));
+        if let Some((_, rect)) = beside {
+            let rect = crate::node::rect_text(rect);
+            text = copilot::scene::edit::set(&text, &[], "rect", &rect).unwrap_or(text);
+        }
         let text = text.replace(crate::starter::ready::BAR_NAME, &self.free_name("bar"));
         self.checkpoint();
         match self.put_inside(into, at, &text) {
@@ -57,9 +63,36 @@ impl App {
                     .and_then(|t| t.get(into)?.children.get(at).copied());
                 self.select(added);
                 self.status.clear();
+                if kind.starts_with("shine:") && beside.is_none() {
+                    self.status =
+                        "Put its box beside or over what it should reflect; it shows nothing on its own."
+                            .into();
+                }
             }
             None => self.status = "Cannot add a widget there.".into(),
         }
+    }
+
+    /// Where a reflection of the selected widget goes: straight after it in
+    /// its parent, on the shelf under it or as glass over it. `None` with
+    /// nothing selected, or no screen left there.
+    fn shiny_place(&self, kind: &str) -> Option<((NodeId, usize), copilot::Rect)> {
+        let tree = self.preview.tree.as_ref()?;
+        let id = self.selected.filter(|&id| Some(id) != self.doc_root())?;
+        let of = tree.absolute_rect(id)?;
+        let parent = tree.get(id)?.parent?;
+        let box_on_screen = if kind == "shine:shelf" {
+            let deep = (of.size.h / 2).max(8);
+            copilot::Rect::new(of.left(), of.bottom(), of.size.w, deep)
+        } else {
+            // Room round it for the second image.
+            of.inset(-((of.size.h / 8).max(8) as i32))
+        };
+        let (w, h) = self.preview.scene_size();
+        let shown = box_on_screen.intersection(copilot::Rect::new(0, 0, w, h))?;
+        let origin = tree.absolute_rect(parent)?;
+        let rect = shown.translate(-origin.left(), -origin.top());
+        Some(((parent, tree.index_in_parent(id)? + 1), rect))
     }
 
     /// `base`, or `base` and the first number that makes a name no widget
@@ -190,5 +223,25 @@ mod tests {
         let tree = a.preview.tree.as_ref().unwrap();
         let r = tree.absolute_rect(a.selected.unwrap()).unwrap();
         assert_eq!((r.left(), r.bottom()), (0, 960));
+    }
+
+    #[test]
+    fn a_reflection_goes_beside_what_is_selected_and_otherwise_in_the_middle() {
+        let rect = |a: &crate::App| {
+            assert!(a.preview.error.is_none(), "{:?}", a.preview.error);
+            let tree = a.preview.tree.as_ref().unwrap();
+            tree.absolute_rect(a.selected.unwrap()).unwrap()
+        };
+        let mut a = crate::tests::app(SCENE, "box");
+        a.add_child("shine:shelf");
+        assert_eq!(names(&a), ["label", "panel", "reflection", "label"]);
+        assert_eq!(rect(&a), copilot::Rect::new(1000, 600, 400, 100));
+        let mut a = crate::tests::app(SCENE, "box");
+        a.add_child("shine:glass");
+        assert_eq!(rect(&a), copilot::Rect::new(975, 375, 450, 250));
+        let mut a = crate::tests::app(SCENE, "root");
+        a.add_child("shine:shelf");
+        assert_eq!(rect(&a).size.w, 640);
+        assert!(a.status.contains("beside"));
     }
 }

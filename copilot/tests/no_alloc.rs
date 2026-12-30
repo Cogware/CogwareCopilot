@@ -85,6 +85,7 @@ fn a_frame_allocates_nothing() {
     a_bound_label_that_has_not_changed();
     a_hazed_readout_that_changes();
     a_turned_group_that_changes();
+    a_reflection_that_changes();
     a_counter_that_rolls();
     a_whole_scene(
         "curved bars",
@@ -162,7 +163,7 @@ fn a_whole_scene(what: &str, text: &str) {
 fn a_round_gauge() {
     // Arcs, a rim scale, a needle, a hub and a seven-segment readout: the
     // coverage sampler, the span emitters and the glyph path all at once.
-    let (tree, mut surface) = scene(include_str!("../../examples/gauge-left-normal.scene"));
+    let (tree, mut surface) = scene(include_str!("scenes/gauge-left-normal.scene"));
     let font = default_font();
     let (images, anims) = (ImageTable::new(), AnimTable::new());
     let res = Resources {
@@ -208,7 +209,7 @@ fn a_scaled_image() {
 
 fn a_damage_driven_frame() {
     // The path a display actually runs: damage, compose, present.
-    let (mut tree, mut surface) = scene(include_str!("../../examples/gauge-left-normal.scene"));
+    let (mut tree, mut surface) = scene(include_str!("scenes/gauge-left-normal.scene"));
     let font = default_font();
     let (images, anims) = (ImageTable::new(), AnimTable::new());
     let res = Resources {
@@ -338,6 +339,36 @@ fn a_turned_group_that_changes() {
     });
     assert_eq!(n, 0, "a turned group allocated {n} times");
     assert_eq!(tree.turn_memory(), held);
+}
+
+fn a_reflection_that_changes() {
+    // Drawn into a picture taken when the reflection was added.
+    let (mut tree, mut surface) = scene(
+        r##"{"width":200,"height":160,"antialias":true,"root":
+            {"type":"panel","rect":[0,0,200,160],"background":"#000000","children":[
+            {"type":"segbar","rect":[10,10,140,40],"segments":12,"haze":3,"name":"bar"},
+            {"type":"reflection","rect":[0,60,200,50],"blur":2},
+            {"type":"reflection","rect":[0,0,200,70],"style":"double","offset_y":-9,"of":"bar"}]}}"##,
+    );
+    let font = default_font();
+    let (images, anims) = (ImageTable::new(), AnimTable::new());
+    let res = Resources {
+        images: &images,
+        anims: &anims,
+        font: &font,
+        menus: &[],
+        fonts: &[],
+    };
+    let bar = tree.find("bar").unwrap();
+    compose_all(&mut surface, &tree, res);
+    tree.clear_damage();
+    let n = while_drawing(|| {
+        tree.set_reading(bar, 0.7).expect("a bank takes a reading");
+        compose(&mut surface, &tree, tree.damage(), res);
+        tree.clear_damage();
+        compose_all(&mut surface, &tree, res);
+    });
+    assert_eq!(n, 0, "a reflection allocated {n} times");
 }
 
 fn a_counter_that_rolls() {

@@ -5,22 +5,22 @@ use copilot::rig::Rig;
 
 use super::*;
 
-/// The repository's `examples` directory, wherever the crate is built.
-fn examples() -> PathBuf {
+/// Where the test rig and its scenes are, wherever the crate is built.
+fn scenes() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
         .expect("the crate sits inside the workspace")
-        .join("examples")
+        .join("copilot/tests/scenes")
 }
 
 fn rig() -> Rig {
-    let text = std::fs::read_to_string(examples().join("z31.rig")).expect("the rig must read");
+    let text = std::fs::read_to_string(scenes().join("z31.rig")).expect("the rig must read");
     copilot::rig::parse(&text).expect("the rig must parse")
 }
 
 /// What refusing to load a scene says, or `None` when it loaded.
 fn refusal(rig: &Rig, node: u8, mode: usize) -> Option<String> {
-    scene_for_mode(rig, node, mode, &examples()).err()
+    scene_for_mode(rig, node, mode, &scenes()).err()
 }
 
 #[test]
@@ -30,7 +30,7 @@ fn every_mode_of_the_example_rig_loads_the_left_gauge_s_own_scene() {
     for (mode, name) in r.modes.iter().enumerate() {
         let file = format!("gauge-left-{name}.scene");
         assert_eq!(r.scene_path(0x02, mode), Some(file.as_str()));
-        let loaded = scene_for_mode(&r, 0x02, mode, &examples())
+        let loaded = scene_for_mode(&r, 0x02, mode, &scenes())
             .unwrap_or_else(|e| panic!("mode {name} must load: {e}"));
         assert_eq!(loaded.node, Some(0x02), "{file} must agree about its node");
     }

@@ -43,7 +43,7 @@ impl App {
         self.dirty = dirty;
         if saved {
             self.status = format!(
-                "Exported a scene copy to {}. The rig still uses the original file; assets were not copied.",
+                "Exported a scene copy to {}. The rig still uses the original file.",
                 path.display(),
             );
         }
@@ -95,7 +95,7 @@ impl App {
         }
     }
 
-    fn open_document(&mut self, path: PathBuf) {
+    pub(crate) fn open_document(&mut self, path: PathBuf) {
         if path
             .extension()
             .is_some_and(|ext| ext.eq_ignore_ascii_case("rig"))

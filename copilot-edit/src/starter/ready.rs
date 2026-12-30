@@ -16,6 +16,8 @@ pub(crate) const KINDS: &[&str] = &[
     "label:glowing",
     "plate:ruled",
     "group:leaning",
+    "shine:shelf",
+    "shine:glass",
 ];
 
 /// Stands in a piece's text for the name of its bar, which the ruler beside
@@ -49,6 +51,12 @@ pub(crate) fn widget(kind: &str) -> Option<String> {
         }
         "plate:ruled" => PLATE.to_string(),
         "group:leaning" => LEANING.to_string(),
+        "shine:shelf" => {
+            r##"{ "type": "reflection", "rect": [8, 8, 160, 40], "style": "mirror", "side": "above", "strength": 0.35, "fade": 1 }"##.to_string()
+        }
+        "shine:glass" => {
+            r##"{ "type": "reflection", "rect": [8, 8, 160, 80], "style": "double", "offset_x": -2, "offset_y": -7, "strength": 0.4 }"##.to_string()
+        }
         _ => return None,
     })
 }
@@ -119,6 +127,8 @@ pub(crate) fn title(kind: &str) -> Option<&'static str> {
         "label:glowing" => "Fluorescent lettering",
         "plate:ruled" => "Ruled plate that clips",
         "group:leaning" => "Leaning bar gauge",
+        "shine:shelf" => "Glossy shelf reflection",
+        "shine:glass" => "Thick glass reflection",
         _ => return None,
     })
 }
@@ -158,6 +168,12 @@ pub(crate) fn hint(kind: &str) -> Option<&'static str> {
         }
         "group:leaning" => {
             "A bar, its scale and its frame laid out upright in a box that leans them together. Change the box's Lean to tilt the whole gauge; turn Lean contents off to stand it up again."
+        }
+        "shine:shelf" => {
+            "A shiny surface that mirrors whatever is above it, live. Select a widget first and the shelf goes under it. Strength, Fade and Softness set how polished it is."
+        }
+        "shine:glass" => {
+            "Thick glass that shows a faint second image of whatever is behind it, live. Select a widget first and the glass goes over it. Move image sets how far off the second image is."
         }
         _ => return None,
     })

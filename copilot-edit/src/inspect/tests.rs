@@ -32,6 +32,7 @@ const KINDS: &[&str] = &[
     "odometer",
     "metal",
     "sweep",
+    "reflection",
 ];
 
 /// A minimal document holding one widget of `kind`, with `set` overriding

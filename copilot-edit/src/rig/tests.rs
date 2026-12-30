@@ -209,18 +209,21 @@ fn the_dummy_values_reach_gauges_only_another_display_shows() {
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).expect("temp dir");
     for (name, text) in [
-        ("test.rig", include_str!("../../../examples/z31.rig")),
+        (
+            "test.rig",
+            include_str!("../../../copilot/tests/scenes/z31.rig"),
+        ),
         (
             "z31-normal.scene",
-            include_str!("../../../examples/z31-normal.scene"),
+            include_str!("../../../copilot/tests/scenes/z31-normal.scene"),
         ),
         (
             "gauge-left-normal.scene",
-            include_str!("../../../examples/gauge-left-normal.scene"),
+            include_str!("../../../copilot/tests/scenes/gauge-left-normal.scene"),
         ),
         (
             "gauge-right-normal.scene",
-            include_str!("../../../examples/gauge-right-normal.scene"),
+            include_str!("../../../copilot/tests/scenes/gauge-right-normal.scene"),
         ),
     ] {
         std::fs::write(dir.join(name), text).expect("example");

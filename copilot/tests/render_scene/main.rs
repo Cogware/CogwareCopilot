@@ -42,7 +42,7 @@ fn bgr(c: Color) -> [u8; 4] {
 }
 
 /// The example rig, whose menus and loom several of these tests borrow.
-const MENU_RIG: &str = include_str!("../../../examples/z31.rig");
+const MENU_RIG: &str = include_str!("../scenes/z31.rig");
 
 /// How many pixels of `s` are exactly the RGB colour `want`.
 fn count_of(s: &MemorySurface, want: [u8; 3]) -> usize {

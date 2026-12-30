@@ -391,12 +391,17 @@ impl App {
             self.save_as();
             return;
         };
+        if self.rig.is_none() && crate::starter::is_unpacked(&p) {
+            self.save_as();
+            return;
+        }
         self.write_scene(&p);
     }
 
     /// Write the scene to `p`, returning whether it was written.
     ///
-    /// The document's path changes only once the write has succeeded.
+    /// The document's path changes only once the write has succeeded. Saved to
+    /// another folder, the files the scene names go with it.
     pub(crate) fn write_scene(&mut self, p: &std::path::Path) -> bool {
         // Refuse to write a file that will not load. An editor that saves
         // broken text has destroyed the only good copy.
@@ -406,9 +411,18 @@ impl App {
         }
         match std::fs::write(p, &self.text) {
             Ok(()) => {
-                self.path = Some(p.to_path_buf());
+                let left = match self.path.replace(p.to_path_buf()) {
+                    Some(from) if from.parent() != p.parent() => {
+                        crate::assets::carry(&self.text, &from, p)
+                    }
+                    _ => Vec::new(),
+                };
                 self.dirty = false;
-                self.status = format!("Saved {}", p.display());
+                self.status = if left.is_empty() {
+                    format!("Saved {}", p.display())
+                } else {
+                    format!("Saved {}, but not {}", p.display(), left.join(", "))
+                };
                 true
             }
             Err(e) => {

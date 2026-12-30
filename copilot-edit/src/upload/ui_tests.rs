@@ -16,7 +16,8 @@ fn a_scene_supplies_its_display_address_and_defaults_to_a_scene_upload() {
 
 #[test]
 fn a_rig_supplies_the_active_display_mode_and_readable_choices() {
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../examples/z31.rig");
+    let path =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../copilot/tests/scenes/z31.rig");
     let mut app = crate::App::new(Some(path), &[]);
     let rig = app.rig.as_ref().expect("example rig");
     let node = rig.display().node;

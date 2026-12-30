@@ -34,7 +34,7 @@ fn exporting_a_scene_copy_keeps_the_original_document_and_unsaved_state() {
 fn reopening_a_rig_example_does_not_overwrite_the_previous_saved_copy() {
     let (label, _, example) = crate::EXAMPLES
         .iter()
-        .find(|(_, _, example)| matches!(example, crate::starter::Example::Rig(_)))
+        .find(|(_, _, example)| example[0].0.ends_with(".rig"))
         .expect("rig example");
     let mut app = App::new(None, &[]);
     app.open_example(label, example);
@@ -275,7 +275,7 @@ fn opening_another_rig_dismisses_configuration_for_the_previous_document() {
     let mut app = App::new(None, &[]);
     app.modes = Some(crate::modes_ui::ModesDialog::new(0));
     app.pins_dialog = Some(crate::pins_ui::PinsDialog::new(0, 8));
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../examples/z31.rig");
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../copilot/tests/scenes/z31.rig");
     app.open_document(path);
     assert!(app.rig.is_some());
     assert!(app.modes.is_none());

@@ -34,6 +34,7 @@ pub(crate) fn widget_title(kind: &str) -> &str {
         "polygon" => "Shape",
         "grid" => "Grid lines",
         "fps" => "Frame-rate readout",
+        "reflection" => "Reflection",
         _ => kind,
     }
 }
@@ -70,6 +71,7 @@ pub(crate) fn widget_hint(kind: &str) -> &str {
         "sweep" => "Show a reading as cells along a path you can edit.",
         "polygon" => "Draw a filled shape whose corner points you can edit.",
         "grid" => "Draw evenly spaced horizontal and vertical lines.",
+        "reflection" => "Throw back what is beside it, as a shiny surface does.",
         "fps" => "Show the renderer's measured frame rate.",
         _ => "Edit this widget's properties or its scene source.",
     }

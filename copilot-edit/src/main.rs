@@ -12,6 +12,7 @@
 
 mod add;
 mod arrange;
+mod assets;
 mod bind_ui;
 mod canvas;
 mod card;
@@ -477,7 +478,9 @@ impl App {
     /// click that lands on nothing else has to be able to select nothing.
     fn pick(&self, p: copilot::Point) -> Option<NodeId> {
         let tree = self.preview.tree.as_ref()?;
-        copilot::widget::hit_test(tree, p).filter(|&id| Some(id) != self.doc_root())
+        copilot::widget::hit_test(tree, p)
+            .filter(|&id| Some(id) != self.doc_root())
+            .or_else(|| copilot::widget::reflection_at(tree, p))
     }
 
     /// A widget's name and kind, the way the outliner shows it.

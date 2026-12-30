@@ -120,6 +120,7 @@ pub(crate) fn kind_name(k: &Kind) -> &'static str {
         Kind::Ruler { .. } => "ruler",
         Kind::SegBar { .. } => "segbar",
         Kind::Grid { .. } => "grid",
+        Kind::Reflection(_) => "reflection",
         // Kind is #[non_exhaustive], so a newer copilot can add a widget this
         // editor build has never heard of. Showing it as unknown beats
         // refusing to compile against a library that grew.
@@ -127,153 +128,120 @@ pub(crate) fn kind_name(k: &Kind) -> &'static str {
     }
 }
 
+/// An example's files by name, each with its bytes: the scene or rig to open
+/// first, then what it names.
+pub(crate) type Files = &'static [(&'static str, &'static [u8])];
+
+/// The [`Files`] of one directory under `examples/`.
+macro_rules! example {
+    ($dir:literal: $($file:literal),+ $(,)?) => {
+        &[$((
+            $file,
+            include_bytes!(concat!("../../examples/", $dir, "/", $file)),
+        )),+]
+    };
+}
+
 /// The scenes offered under File > Examples: a label, a line of description,
-/// and what it opens.
-///
-/// Compiled in, because an installed editor has no source tree beside it. So
-/// only scenes that draw with no external asset are listed: an embedded copy
-/// has no directory to resolve `images` against.
-pub(crate) const EXAMPLES: &[(&str, &str, Example)] = &[
+/// and the files. Compiled in, because an installed editor has no source tree
+/// beside it.
+pub(crate) const EXAMPLES: &[(&str, &str, Files)] = &[
     (
-        "Instrument cluster",
-        "A 320x160 bench panel: labels, bars and an animated reading",
-        Example::Scene(include_str!("../../examples/cluster.scene")),
+        "Corvette C4 (1984-89)",
+        "The liquid-crystal cluster at 2400x900: a speed swoosh, a driver \
+         information panel and a tachometer arch",
+        C4,
     ),
     (
-        "Z31 300ZX replica",
-        "The full 2400x900 dashboard, every widget the toolkit has",
-        Example::Scene(include_str!("../../examples/z31.scene")),
+        "Nissan 300ZX Z31 (1984)",
+        "The digital cluster at 2400x900: a ruled plate, a tachometer whose \
+         columns rise with boost, bar gauges and a trip computer",
+        Z31,
     ),
     (
-        "Z31 rig: cluster and two gauges",
-        "The cluster with a MAP and a water gauge beside it, every instrument \
-         bound to the bus, in normal, sport and track modes",
-        Example::Rig(Z31_RIG),
+        "Nissan Maxima (1987)",
+        "The digital cluster at 2400x900: a glowing ruled plate, a stepped \
+         tachometer, two small displays and lit tell-tales",
+        MAXIMA,
     ),
     (
         "Touchscreen rig: pages, tell-tales and pins",
         "A round 480x480 screen a finger works: four pages swiped between, \
          lamps bound by name, GPS and the odometer, a menu built from the bus \
          spec's own settings, and six pins wired behind it",
-        Example::Rig(TOUCH_RIG),
+        TOUCH_RIG,
     ),
 ];
 
-/// What an entry of [`EXAMPLES`] opens.
-pub(crate) enum Example {
-    /// One scene, opened with no path so that Save asks where.
-    Scene(&'static str),
-    /// A rig and its scenes, by file name. A rig is files that name each
-    /// other, so these are written to a directory of their own and opened
-    /// from there; the status bar says where.
-    Rig(&'static [(&'static str, &'static str)]),
-}
+/// The Corvette cluster, with the atlases it is lettered in and their licence.
+const C4: Files = example!["c4": "c4.scene", "fonts/c4-18.cpfn", "fonts/c4-20.cpfn", "fonts/c4-22.cpfn", "fonts/c4-26.cpfn", "fonts/c4-30.cpfn", "fonts/c4-34.cpfn", "fonts/c4-46.cpfn", "fonts/OFL-Michroma.txt"];
 
-/// The files of the Z31 rig example, the rig itself first.
-const Z31_RIG: &[(&str, &str)] = &[
-    ("z31.rig", include_str!("../../examples/z31.rig")),
-    (
-        "z31-normal.scene",
-        include_str!("../../examples/z31-normal.scene"),
-    ),
-    (
-        "z31-sport.scene",
-        include_str!("../../examples/z31-sport.scene"),
-    ),
-    (
-        "z31-track.scene",
-        include_str!("../../examples/z31-track.scene"),
-    ),
-    (
-        "gauge-left-normal.scene",
-        include_str!("../../examples/gauge-left-normal.scene"),
-    ),
-    (
-        "gauge-left-sport.scene",
-        include_str!("../../examples/gauge-left-sport.scene"),
-    ),
-    (
-        "gauge-left-track.scene",
-        include_str!("../../examples/gauge-left-track.scene"),
-    ),
-    (
-        "gauge-right-normal.scene",
-        include_str!("../../examples/gauge-right-normal.scene"),
-    ),
-    (
-        "gauge-right-sport.scene",
-        include_str!("../../examples/gauge-right-sport.scene"),
-    ),
-    (
-        "gauge-right-track.scene",
-        include_str!("../../examples/gauge-right-track.scene"),
-    ),
-];
+/// The 300ZX cluster, with the atlases it is lettered in and their licence.
+const Z31: Files = example!["z31": "z31.scene", "fonts/bold-18.cpfn", "fonts/bold-20.cpfn", "fonts/bold-26.cpfn", "fonts/bold-30.cpfn", "fonts/bold-38.cpfn", "fonts/bold-44.cpfn", "fonts/bolditalic-20.cpfn", "fonts/caps-20.cpfn", "fonts/caps-26.cpfn", "fonts/caps-44.cpfn", "fonts/OFL-Liberation.txt"];
+
+/// The Maxima cluster, with the atlases it is lettered in and their licence.
+const MAXIMA: Files = example!["maxima": "maxima.scene", "fonts/legend.cpfn", "fonts/legend_c.cpfn", "fonts/legend_n.cpfn", "fonts/legend_t.cpfn", "fonts/num.cpfn", "fonts/odo.cpfn", "fonts/small.cpfn", "fonts/title.cpfn", "fonts/title_n.cpfn", "fonts/tripa.cpfn", "fonts/vfd.cpfn", "fonts/OFL-Michroma.txt"];
 
 /// The files of the touchscreen rig example, the rig itself first.
 ///
 /// A rig rather than a bare scene because the menus and the pins live in the
 /// rig: opened alone, the scene would draw placeholders and have no loom.
-const TOUCH_RIG: &[(&str, &str)] = &[
-    ("touch.rig", include_str!("../../examples/touch.rig")),
-    ("touch.scene", include_str!("../../examples/touch.scene")),
+const TOUCH_RIG: Files = &[
+    ("touch.rig", include_bytes!("../../examples/touch.rig")),
+    ("touch.scene", include_bytes!("../../examples/touch.scene")),
 ];
 
+/// What the directory an example is unpacked to is called, before the numbers
+/// that make it this one's own.
+const UNPACKED: &str = "copilot-example-";
+
+/// Whether `path` is a file of an unpacked example, which the system may clear
+/// away with the rest of its temporary files.
+pub(crate) fn is_unpacked(path: &std::path::Path) -> bool {
+    path.strip_prefix(std::env::temp_dir()).is_ok_and(|inside| {
+        inside
+            .iter()
+            .next()
+            .is_some_and(|dir| dir.to_string_lossy().starts_with(UNPACKED))
+    })
+}
+
 impl App {
-    /// Load one of the compiled-in examples as the current document, dropping
-    /// the old document's history as [`App::start`] does.
+    /// Open one of the compiled-in examples as the current document.
     ///
-    /// A scene opens with no path, so the first save asks where to put it. A
-    /// rig is unpacked to a directory of its own, because its files have to
-    /// be able to find each other.
-    pub(crate) fn open_example(&mut self, label: &str, example: &Example) {
-        match example {
-            Example::Scene(text) => {
-                self.close_rig();
-                self.text = (*text).to_string();
-                self.path = None;
-                self.undo.clear();
-                self.redo.clear();
-                self.gesture = None;
-                self.dirty = true;
-                self.selected = None;
-                self.extra.clear();
-                self.driver = Driver::default();
-                self.reload();
-                // Fitted rather than left at whatever the last scene wanted:
-                // the Z31 is 2400 wide and opens off the side of the window
-                // otherwise.
-                self.camera.fit();
-                self.status = format!("Opened the {label} example");
-            }
-            Example::Rig(files) => {
-                static NEXT_EXAMPLE: std::sync::atomic::AtomicU64 =
-                    std::sync::atomic::AtomicU64::new(0);
-                let dir = std::env::temp_dir().join(format!(
-                    "copilot-example-{}-{}",
-                    std::process::id(),
-                    NEXT_EXAMPLE.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
-                ));
-                let unpacked = std::fs::create_dir(&dir).and_then(|()| {
-                    files
-                        .iter()
-                        .try_for_each(|(name, text)| std::fs::write(dir.join(name), text))
-                });
-                if let Err(e) = unpacked {
-                    self.status = format!("Could not unpack the example: {e}");
-                    return;
+    /// Its files name each other, so they are unpacked to a directory of
+    /// their own and the first is opened from there. [`App::save`] asks where
+    /// a scene opened this way should go.
+    pub(crate) fn open_example(&mut self, label: &str, files: Files) {
+        static NEXT_EXAMPLE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "{UNPACKED}{}-{}",
+            std::process::id(),
+            NEXT_EXAMPLE.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+        ));
+        let unpacked = std::fs::create_dir(&dir).and_then(|()| {
+            files.iter().try_for_each(|(name, bytes)| {
+                let path = dir.join(name);
+                if let Some(parent) = path.parent() {
+                    std::fs::create_dir_all(parent)?;
                 }
-                let Some((rig, _)) = files.iter().find(|(n, _)| n.ends_with(".rig")) else {
-                    self.status = "The example has no rig file".into();
-                    return;
-                };
-                self.driver = Driver::default();
-                self.open_rig(dir.join(rig));
-                if self.rig.is_some() {
-                    self.status =
-                        format!("Opened the {label} example, unpacked to {}", dir.display());
-                }
-            }
+                std::fs::write(path, bytes)
+            })
+        });
+        if let Err(e) = unpacked {
+            self.status = format!("Could not unpack the example: {e}");
+            return;
+        }
+        let Some((first, _)) = files.first() else {
+            self.status = "The example has no files".into();
+            return;
+        };
+        self.driver = Driver::default();
+        self.open_document(dir.join(first));
+        if self.rig.is_some() {
+            self.status = format!("Opened the {label} example, unpacked to {}", dir.display());
+        } else if self.preview.error.is_none() {
+            self.status = format!("Opened the {label} example. Save asks where to keep it.");
         }
     }
 }

@@ -19,6 +19,7 @@ pub(crate) mod palette;
 pub(crate) mod presentation;
 mod readout;
 mod rule;
+mod shine;
 mod sum;
 
 /// One editable property, named as the scene format names it.
@@ -129,6 +130,7 @@ pub fn fields(kind: &Kind) -> Vec<(&'static str, Value)> {
         .or_else(|| lamp::fields(kind))
         .or_else(|| rule::fields(kind))
         .or_else(|| drawn::fields(kind))
+        .or_else(|| shine::fields(kind))
         .or_else(|| readout::fields(kind))
     {
         return fields;
