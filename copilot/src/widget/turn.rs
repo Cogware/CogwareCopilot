@@ -283,7 +283,7 @@ impl Tree {
         slot.spoil(part);
         let shown = Spin::of(now, turn.degrees).bounds(part);
         if let Some(before) = before {
-            self.dirty.add(before);
+            self.soil(before);
         }
         shown
     }

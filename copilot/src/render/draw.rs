@@ -82,6 +82,8 @@ pub fn draw_kind<S: Surface + ?Sized>(
         // Which page is up is carried entirely by the children's `visible`
         // flag, which the compositor already honours.
         Kind::Pager { .. } => {}
+        // Made of other widgets, which only the compositor can reach.
+        Kind::Reflection(_) => {}
         Kind::Menu {
             menu,
             color,

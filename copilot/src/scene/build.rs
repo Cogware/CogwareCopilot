@@ -25,6 +25,7 @@ mod fields;
 mod lamp;
 mod mech;
 mod readout;
+mod reflection;
 mod ruler;
 mod widget;
 
@@ -122,6 +123,7 @@ pub fn build_scene(doc: &Value) -> Result<Scene, BuildError> {
     scene.tree.set_light(light);
     insert(&mut scene, ROOT, root, 1, Some(antialias))?;
     ruler::follow(&mut scene)?;
+    reflection::settle(&mut scene)?;
     touch::mark_current(&mut scene.tree, &scene.hotspots);
     scene.rests = bind::capture(&scene.tree, &scene.bindings);
     Ok(scene)
@@ -202,8 +204,17 @@ fn insert(
         lean: fields::flag(val, "lean_contents", false)?,
     };
     scene.tree.set_hold(id, hold);
+    // A reflection lies as the surface it is in does.
+    let flat = scene
+        .tree
+        .get(id)
+        .is_some_and(|n| matches!(n.kind, Kind::Reflection(_)));
     let turn = crate::widget::turn::Turn {
-        degrees: fields::turn(val, "rotate")?,
+        degrees: if flat {
+            0
+        } else {
+            fields::turn(val, "rotate")?
+        },
         contents: fields::flag(val, "rotate_contents", false)?,
     };
     scene.tree.set_turn(id, turn);

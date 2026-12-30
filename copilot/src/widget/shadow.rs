@@ -148,6 +148,7 @@ impl Tree {
 
     /// Mark `rect` of node `id` dirty, and where its shadow of that falls.
     pub(super) fn mark(&mut self, id: NodeId, rect: Rect) {
+        self.fit_reflection(id);
         // A haze and a soft edge both paint past what casts them.
         let depth = self.depth(id);
         if self.turns_any() {
@@ -155,19 +156,20 @@ impl Tree {
             // part that is followed onto the screen.
             let lit = rect.inset(-(depth.reach() as i32));
             let lit = self.turned(id, lit);
-            self.dirty.add(self.held(id, lit));
+            let shown = self.held(id, lit);
+            self.soil(shown);
             if let Some((dx, dy)) = self.shadow_offset(id) {
                 let fallen = rect.translate(dx, dy).inset(-(depth.soft as i32));
                 let fallen = self.turned(id, fallen);
-                self.dirty.add(self.held(id, fallen));
+                let shown = self.held(id, fallen);
+                self.soil(shown);
             }
             return self.refit(id, depth, rect);
         }
         let shown = self.held(id, rect);
-        self.dirty.add(shown.inset(-(depth.reach() as i32)));
+        self.soil(shown.inset(-(depth.reach() as i32)));
         if let Some((dx, dy)) = self.shadow_offset(id) {
-            self.dirty
-                .add(shown.translate(dx, dy).inset(-(depth.soft as i32)));
+            self.soil(shown.translate(dx, dy).inset(-(depth.soft as i32)));
         }
         self.refit(id, depth, rect);
     }

@@ -41,6 +41,7 @@ agree about where a value sits without the scene file restating it.
 | `sevenseg` | Digits drawn from the seven bars a real display has, unlit segments included, with a decimal point, an optional fixed number of cells, an optional block behind each digit with square or rounded corners, and a say in how thick, how far apart, how wide and how slanted the digits are. |
 | `gradient` | A fill ramping between two colours, down or across. |
 | `grid` | Lines ruled across the box, for the etched grid a real panel's glass carries: every `pitch_x` and `pitch_y` pixels, or into a number of equal `columns` and `rows`. `columns` or `rows` above 0 takes the place of that axis's pitch and places every line from the box's size, so a ruling of sixteen rows is sixteen rows at any size, where a pitch is whole pixels and drifts when the scene is rescaled. The first line is on the box's own edge and none is drawn on the far one. |
+| `reflection` | A shiny surface that throws back whatever is beside it, live: a glossy shelf that mirrors it, or thick glass that shows it a second time. See *A shiny surface*. |
 | `polygon` | A filled shape through listed points, even-odd so a notch stays a notch, with corners rounded by `radius`. |
 | `fps` | The rate the toolkit is drawing at, as text, placed by the scene rather than painted over it. See below. |
 
@@ -1274,6 +1275,46 @@ Cells are spaced evenly along the path's length, so the reading is how far
 along it, not how far across the box. The path is drawn half a `thickness` in
 from the box's edges, which keeps a band along an edge inside it. Without
 `upright` each cell is cut square across the path.
+
+## A shiny surface
+
+A `reflection` is a box laid over the shiny area. It shows what is beside it
+and follows it: a lamp that goes out goes out in the shelf as well.
+
+```json
+{ "type": "reflection", "rect": [0, 640, 2400, 60], "strength": 0.35, "fade": 1.0 },
+{ "type": "reflection", "rect": [1120, 372, 220, 176], "style": "double",
+  "offset_x": -12, "offset_y": -30, "of": "tach idle", "strength": 0.7, "blur": 2 }
+```
+
+| Field | |
+| --- | --- |
+| `style` | `mirror`, the default, turns the image over at the edge it meets, as a glossy shelf does. `double` keeps it the right way up and moves it, as the second image in thick glass is. |
+| `side` | Which side of the box the reflected widgets are on: `above`, the default, `below`, `left` or `right`. It is also the edge a `fade` starts from, which is all it does for `double`. |
+| `offset_x`, `offset_y` | How far the image is moved, in pixels. A mirror whose box stands clear of what it reflects needs one to bring the image to its edge; a `double` needs one to be seen at all. |
+| `strength` | How much of the light comes back, 0 to 1. 0.35 by default. |
+| `fade` | How much of that is gone by the far edge, 0 to 1. 1 by default for `mirror`, 0 for `double`. |
+| `blur` | How far the image is softened, in pixels, up to 32. 0 is polished. |
+| `tint` | The colour of the surface. White, the default, adds none. |
+| `of` | The name of the one widget reflected, with what is inside it. Without it, everything on that side is. |
+
+A reflection is light laid over the surface, so black throws nothing back and
+what is printed on the surface still shows. It goes after the surface it lies
+on. Put it inside a `panel` or `polygon` with `clip` to keep it to a shape.
+
+- A `mirror` sees as much as its box is deep: one 60 pixels deep under a gauge
+  reflects the gauge's bottom 60 pixels.
+- Reflections do not reflect one another, and none is drawn inside a group
+  that rotates its contents.
+- A finger goes through a reflection to what is under it.
+- `lean` and `rotate` do nothing to one: it lies as the surface does.
+- A display that cannot be read back, such as one driven straight over SPI,
+  draws none.
+- Each keeps a picture of what it sees, four bytes a pixel of its box, and
+  draws again only the part that changed. One over a million pixels, blur
+  included, is not drawn; the editor's checks say so.
+- What it costs is mostly the area repainted. A box no larger than the shiny
+  part, and `of` where one widget is meant, keep that down.
 
 ## Metal
 

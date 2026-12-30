@@ -69,12 +69,17 @@ struct Around {
     antialias: bool,
     /// The nearest fill behind it, which a fading node is taken towards.
     behind: Color,
+    /// Whether reflections are left out: in what a reflection sees, which
+    /// would otherwise have no end, and in a picture kept for turning, which
+    /// both the screen and a reflection are drawn from.
+    dull: bool,
 }
 
 impl Around {
     const ROOT: Self = Self {
         antialias: false,
         behind: Color::BLACK,
+        dull: false,
     };
 }
 
@@ -210,9 +215,13 @@ fn paint<S: Surface + ?Sized>(
     let smooth = node.antialias.unwrap_or(around.antialias);
     // Upright into its picture, through `dyn Surface` as a held widget's
     // children are, and the picture turned onto the surface.
+    let drawn = Around {
+        dull: around.dull || turn.contents,
+        ..around
+    };
     let mut upright = |canvas: &mut dyn Surface, shift: (i32, i32), clip: Rect| {
         let from = parent_origin.translate(shift.0, shift.1);
-        paint_standing(canvas, tree, id, from, &[clip], res, around, turn.contents);
+        paint_standing(canvas, tree, id, from, &[clip], res, drawn, turn.contents);
     };
     if !super::turn::paint(surface, tree, id, at, clips, smooth, &mut upright) {
         return paint_standing(surface, tree, id, parent_origin, clips, res, around, true);
@@ -221,6 +230,7 @@ fn paint<S: Surface + ?Sized>(
         let inside = Around {
             antialias: smooth,
             behind: own_fill(&node.kind).unwrap_or(around.behind),
+            ..around
         };
         for child in &node.children {
             paint(surface, tree, *child, at, clips, res, inside);
@@ -268,13 +278,24 @@ fn paint_standing<S: Surface + ?Sized>(
     // Under the widget and over whatever was drawn before it.
     if depth.reach() > 0 || tree.shadow(id).is_some() {
         for clip in clips {
-            super::shadow::under(surface, tree, id, at, *clip, res, antialias);
+            if !super::cover::hides(tree, id, at, *clip) {
+                super::shadow::under(surface, tree, id, at, *clip, res, antialias);
+            }
         }
     }
 
     // Deliberately no cull of subtrees outside the clips: nothing confines a
     // child to its parent's rectangle, so a parent that misses the damage may
     // still have descendants inside it. draw_kind rejects the ones that miss.
+    if let Kind::Reflection(look) = &node.kind
+        && !around.dull
+    {
+        let mut seen = |canvas: &mut dyn Surface, shift: (i32, i32), clip: Rect| {
+            paint_seen(canvas, tree, look.source, shift, clip, res);
+        };
+        super::reflect::paint(surface, tree, id, look, at, clips, opacity, &mut seen);
+    }
+
     for clip in clips {
         if depth.glow_only {
             // Only its haze, which is already down.
@@ -295,6 +316,7 @@ fn paint_standing<S: Surface + ?Sized>(
     let inside = Around {
         antialias,
         behind: own_fill.unwrap_or(around.behind),
+        ..around
     };
     let hold = tree.hold(id);
     if !within {
@@ -304,9 +326,9 @@ fn paint_standing<S: Surface + ?Sized>(
             held(surface, tree, node, hold, at, *clip, res, inside);
         }
     } else {
-        for child in &node.children {
-            paint(surface, tree, *child, at, clips, res, inside);
-        }
+        super::cover::unhidden(tree, &node.children, at, clips, |child, clips| {
+            paint(surface, tree, child, at, clips, res, inside);
+        });
     }
 
     if within
@@ -327,7 +349,9 @@ fn paint_standing<S: Surface + ?Sized>(
     // A widget with no fill of its own to lighten gets a veil over it and
     // whatever it holds, half as strong since it covers the ink as well.
     let lifted = lift > 0 && own_fill.is_none();
-    if depth.sunk == 0 && !lifted && opacity == 255 {
+    // A reflection has already been laid down as faintly as it should be.
+    let faded = opacity < 255 && !matches!(node.kind, Kind::Reflection(_));
+    if depth.sunk == 0 && !lifted && !faded {
         return;
     }
     for clip in clips {
@@ -346,11 +370,51 @@ fn paint_standing<S: Surface + ?Sized>(
         if lifted {
             veil(surface, area, Color::rgba(255, 255, 255, lift / 2));
         }
-        if opacity < 255 {
+        if faded {
             let Color { r, g, b, .. } = around.behind;
             veil(surface, area, Color::rgba(r, g, b, 255 - opacity));
         }
     }
+}
+
+/// Draw what a reflection sees within `clip`, moved by `shift`: all of the
+/// scene, or `source` and what it holds.
+// Not generic, so without this it is compiled here and every widget's
+// drawing with it, a second time to the copy in whatever links the crate.
+#[inline]
+fn paint_seen(
+    canvas: &mut dyn Surface,
+    tree: &Tree,
+    source: Option<NodeId>,
+    shift: (i32, i32),
+    clip: Rect,
+    res: Resources<'_>,
+) {
+    let mut around = Around {
+        dull: true,
+        ..Around::ROOT
+    };
+    let screen = Rect::new(shift.0, shift.1, 0, 0);
+    let Some(source) = source else {
+        return paint(canvas, tree, ROOT, screen, &[clip], res, around);
+    };
+    let mut cursor = tree.get(source).and_then(|n| n.parent);
+    let from = cursor.and_then(|above| tree.absolute_rect(above));
+    let mut antialias = None;
+    // Bounded by the node count, as every walk towards the root is.
+    for _ in 0..tree.len() {
+        let Some(above) = cursor else { break };
+        let Some(node) = tree.get(above) else { break };
+        // Inside something hidden it is not there to be reflected.
+        if !node.visible || tree.opacity(above) == 0 {
+            return;
+        }
+        antialias = antialias.or(node.antialias);
+        cursor = node.parent;
+    }
+    around.antialias = antialias.unwrap_or(false);
+    let from = from.map_or(screen, |r| r.translate(shift.0, shift.1));
+    paint(canvas, tree, source, from, &[clip], res, around);
 }
 
 #[cfg(test)]

@@ -21,15 +21,17 @@ mod hit;
 pub mod hold;
 mod kind;
 pub(crate) mod lean;
+pub(crate) mod reflect;
 pub mod shadow;
 pub mod turn;
-pub use hit::hit_test;
+pub use hit::{hit_test, reflection_at};
 pub use kind::symbol::Symbol;
 pub use kind::{
     Accent, Align, BindTarget, Kind, Lights, MAX_READING_RECTS, MAX_SEGMENTS, NeedleShape, Newest,
     TrackShape, VAlign, Zone, lit_segments, mark_reach, unlit,
 };
-pub use kind::{bank, drawn, mech, outline, pointer, readout, ruler, sweep, symbol};
+pub use kind::{bank, drawn, mech, outline, pointer, readout, reflection, ruler, sweep, symbol};
+pub use reflect::MAX_REFLECTION_PIXELS;
 
 /// Index of a node within a [`Tree`]: a plain number, so a widget can hold
 /// its children without borrowing the tree.
@@ -76,6 +78,7 @@ pub struct Tree {
     lighting: shadow::Lighting,
     holds: hold::Holds,
     turns: turn::Turns,
+    reflections: reflect::Reflections,
 }
 
 impl Tree {
@@ -106,6 +109,7 @@ impl Tree {
             lighting: shadow::Lighting::default(),
             holds: hold::Holds::default(),
             turns: turn::Turns::default(),
+            reflections: reflect::Reflections::default(),
         }
     }
 
@@ -136,10 +140,9 @@ impl Tree {
         // The tree owns parentage, so any children the caller put on the node
         // are ids it invented: children arrive by being pushed.
         node.children.clear();
-        let absolute = self.absolute_of(parent, node.rect);
-        self.dirty.add(absolute);
         self.nodes.push(node);
         self.nodes[parent.0 as usize].children.push(id);
+        self.touch(id);
         Some(id)
     }
 
@@ -165,6 +168,7 @@ impl Tree {
         let over = node.kind.overhang().max(kind.overhang());
         self.nodes[id.0 as usize].kind = kind;
         self.mark(id, absolute.inset(-(over as i32)));
+        self.spoil_reflection(id);
         Some(())
     }
 

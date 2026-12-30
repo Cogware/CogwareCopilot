@@ -294,6 +294,9 @@ fn kind(type_str: &str, val: &Value) -> Result<Kind, BuildError> {
         "dial" => Kind::Dial(super::mech::dial(val)?),
         "odometer" => Kind::Odometer(super::mech::drum(val)?),
         "metal" => Kind::Metal(super::mech::metal(val)?),
+        "reflection" => {
+            Kind::Reflection(alloc::boxed::Box::new(super::reflection::reflection(val)?))
+        }
         "sweep" => Kind::Sweep(super::mech::sweep(val)?),
         "gradient" => Kind::Gradient {
             from: colour(val, "from", "#00000000")?,

@@ -23,9 +23,11 @@ const RUN_LEN: usize = 64;
 const FRAC: u32 = ONE.trailing_zeros();
 
 /// A picture being drawn into: a surface that keeps each pixel's alpha.
-struct Canvas<'a> {
-    pixels: &'a mut [Pixel],
-    size: Size,
+pub(super) struct Canvas<'a> {
+    /// The picture, row by row.
+    pub(super) pixels: &'a mut [Pixel],
+    /// How large it is.
+    pub(super) size: Size,
 }
 
 impl Canvas<'_> {
@@ -44,7 +46,7 @@ impl Canvas<'_> {
     }
 
     /// Make `area` clear again.
-    fn clear(&mut self, area: Rect) {
+    pub(super) fn clear(&mut self, area: Rect) {
         for y in area.top()..area.bottom() {
             self.row(area.left(), y, area.size.w as usize).fill([0; 4]);
         }

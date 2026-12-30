@@ -7,14 +7,27 @@
 
 use crate::Point;
 
-use super::{NodeId, ROOT, Tree};
+use super::{Kind, NodeId, ROOT, Tree};
 
 /// The topmost widget whose rectangle contains `point`, in screen coordinates.
 ///
 /// ROOT is never returned: it is the whole canvas, and hitting it means
-/// nothing was hit.
+/// nothing was hit. Nor is a reflection, which lies over the widgets it is on
+/// and is not what a finger there means; see [`reflection_at`].
 pub fn hit_test(tree: &Tree, point: Point) -> Option<NodeId> {
     hit_test_inner(tree, ROOT, point, 0)
+}
+
+/// The topmost reflection whose rectangle contains `point`, for an editor to
+/// fall back on where [`hit_test`] finds nothing worth having.
+#[must_use]
+pub fn reflection_at(tree: &Tree, point: Point) -> Option<NodeId> {
+    let all = (1..tree.len() as u32).rev().map(NodeId);
+    all.filter(|id| {
+        tree.get(*id)
+            .is_some_and(|n| n.visible && matches!(n.kind, Kind::Reflection(_)))
+    })
+    .find(|id| tree.absolute_rect(*id).is_some_and(|r| r.contains(point)))
 }
 
 fn hit_test_inner(tree: &Tree, id: NodeId, point: Point, depth: u32) -> Option<NodeId> {
@@ -42,7 +55,7 @@ fn hit_test_inner(tree: &Tree, id: NodeId, point: Point, depth: u32) -> Option<N
         }
     }
 
-    if id == ROOT {
+    if id == ROOT || matches!(node.kind, Kind::Reflection(_)) {
         return None;
     }
 

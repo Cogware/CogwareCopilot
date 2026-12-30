@@ -2,9 +2,8 @@
 //! What a widget draws.
 //!
 //! A closed enum rather than a trait, for the reasons in the module above.
-//! Each variant carries only what drawing it needs; anything an application
-//! wants to associate with a node goes in [`super::Node::name`] and lives on
-//! the application's side.
+//! Each variant carries only what drawing it needs; what an application
+//! associates with a node it keeps itself, by [`super::Node::name`].
 
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -19,6 +18,7 @@ pub mod mech;
 pub mod outline;
 pub mod pointer;
 pub mod readout;
+pub mod reflection;
 pub mod ruler;
 mod style;
 pub mod sweep;
@@ -33,8 +33,7 @@ pub use style::{
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
 pub enum Kind {
-    /// A solid rectangle. Also the grouping element: a transparent panel draws
-    /// nothing but still positions its children.
+    /// A solid rectangle, or with nothing filled a group for its children.
     Panel {
         /// Fill colour. [`Color::TRANSPARENT`] draws nothing.
         background: Color,
@@ -42,8 +41,7 @@ pub enum Kind {
     /// A stack of pages, one of which is showing.
     ///
     /// Each child is a whole page; the pager draws nothing itself, and
-    /// [`super::Tree::set_page`] turns it by hiding one child and showing
-    /// another.
+    /// [`super::Tree::set_page`] turns it by which child it shows.
     Pager {
         /// Which child is showing, by index. Past the last child nothing is.
         page: u32,
@@ -476,6 +474,8 @@ pub enum Kind {
     Odometer(mech::Drum),
     /// A brushed metal surface, filling the node or an outline within it.
     Metal(mech::Metal),
+    /// A shiny surface throwing back the widgets beside it.
+    Reflection(alloc::boxed::Box<reflection::Reflection>),
     /// A bargraph whose cells follow a path.
     Sweep(sweep::Sweep),
     /// A horizontal or vertical bar filled to some fraction, the primitive
