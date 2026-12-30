@@ -10,6 +10,7 @@
 //! the widget redraws only that much of the picture, which is what keeps a
 //! large widget with a small moving part cheap.
 
+use crate::surface::Soft;
 use crate::widget::shadow::glow::{Cell, Effect, Layout, Span, Work};
 use crate::widget::{Node, NodeId, Tree};
 use crate::{Color, Rect, Surface};
@@ -91,9 +92,14 @@ pub(super) fn glow<S: Surface + ?Sized>(
     }
     *picture.fresh = Some(antialias);
     picture.stale.clear();
+    let (dx, dy) = layout.inset(node.rect.size);
+    let row = |y: i32, x: i32, out: &mut [Cell]| cells_of(picture.cells, layout, (x, y), out);
+    let origin = (at.left() - dx, at.top() - dy);
+    if surface.draw_soft(&Soft::new(origin, layout.scale, area, &row)) {
+        return;
+    }
     // Where in the picture the area starts, which is never before its
     // first cell: the padding is at least the spread.
-    let (dx, dy) = layout.inset(node.rect.size);
     let within = |area: i32, at: i32, inset: i32| {
         usize::try_from(i64::from(area) - i64::from(at) + i64::from(inset)).ok()
     };
@@ -107,6 +113,26 @@ pub(super) fn glow<S: Surface + ?Sized>(
         copy(surface, picture.cells, layout, (x, y), area);
     } else {
         stretch(surface, picture.cells, layout, (x, y), area);
+    }
+}
+
+/// Write to `out` the cells of a picture from column and row `from` on, clear
+/// past any edge of it.
+fn cells_of(cells: &[Cell], layout: Layout, from: (i32, i32), out: &mut [Cell]) {
+    out.fill([0; 4]);
+    let row = usize::try_from(from.1)
+        .ok()
+        .and_then(|y| cells.chunks_exact(layout.w as usize).nth(y));
+    let Some(row) = row else { return };
+    // Columns before the first are skipped in what is written, and columns
+    // past it in what is read.
+    let skip = usize::try_from(-i64::from(from.0)).unwrap_or(0);
+    let start = usize::try_from(from.0).unwrap_or(0);
+    let (Some(out), Some(row)) = (out.get_mut(skip..), row.get(start..)) else {
+        return;
+    };
+    for (to, from) in out.iter_mut().zip(row) {
+        *to = *from;
     }
 }
 

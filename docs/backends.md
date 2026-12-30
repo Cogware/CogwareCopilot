@@ -110,6 +110,7 @@ Each is handed geometry that is already clipped and returns whether it drew it.
 | `draw_texture(id, dst, area)` | Image and animation widgets whose pixels you do hold |
 | `draw_primitive(prim, area, color, aa)` | Every dial, needle, chart line and hub; rounded panels and the soft ends of bars |
 | `draw_outline(points, area, color, aa)` | Polygons and pointers drawn from an outline |
+| `draw_soft(soft)` | Hazes, soft shadows and pools of light, as a few cells to be sampled between |
 
 **They decline rather than override** because hardware accelerates a case, not
 an operation. A blitter that fills rectangles up to 2048 wide has nothing to do
@@ -137,6 +138,13 @@ whole thing would go — which source pixel lands where, where a ramp starts and
 ends. `area` is the part you may touch. Computing the mapping from `area`
 restarts a gradient at the edge of whatever was dirty and slides an image under
 its own clip. `draw_rect` has no source to map, so it gets one rectangle.
+
+**`draw_soft` hands over cells, not pixels.** A `Soft` is a small picture with
+`scale` pixels to a cell: `cells()` says which of them the area needs, `row`
+writes them out, and a sampler set to interpolate draws the light as one quad.
+The colours are already multiplied by their alpha, so the blend is the cell
+plus what its alpha leaves of the pixel under it. Copy the cells before
+returning; they are good for the length of the call.
 
 ---
 
@@ -219,7 +227,7 @@ fn draw_primitive(&mut self, prim: Primitive, area: Rect, color: Color, aa: bool
 
 ### What it is worth
 
-`examples/gauge-left-normal.scene` is a 480x480 gauge with an arc sweep, a rim
+`copilot/tests/scenes/gauge-left-normal.scene` is a 480x480 gauge with an arc sweep, a rim
 scale, a needle, a hub and a seven-segment readout. Counted by
 `copilot/tests/render_scene.rs`:
 

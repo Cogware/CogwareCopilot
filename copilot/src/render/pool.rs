@@ -8,23 +8,29 @@
 //! a display's on the hood over it, spread as far as it does on the real
 //! thing at no cost in memory.
 
+use crate::surface::Soft;
+use crate::surface::soft::Cell;
 use crate::{Color, Rect, Surface};
 
 /// The most pixels blended in one call.
 const RUN_LEN: usize = 64;
 
-/// How much of the light reaches `at`, out of 256, along one axis of a box
-/// from `lo` to `hi` softened by `spread`: half at each edge, all of it
-/// `spread` inside and none `spread` outside.
+/// How many cells a fade is handed to hardware in, which samples between
+/// them: enough that none of them shows.
+const CELLS: u32 = 32;
+
+/// How much of the light reaches `at`, in half pixels, out of 256, along one
+/// axis of a box from `lo` to `hi` softened by `spread`: half at each edge,
+/// all of it `spread` inside and none `spread` outside.
 fn reach(at: i32, lo: i32, hi: i32, spread: i32) -> i32 {
     let side = |into: i32| {
         // Position across the edge's fade, 0 to 256, then eased so the
         // fade has no corner at either end for the eye to find.
-        let t = ((into + spread) * 128 / spread).clamp(0, 256);
+        let t = ((into + 2 * spread) * 64 / spread).clamp(0, 256);
         (t * t * (3 * 256 - 2 * t)) >> 16
     };
-    // To the pixel's centre, in half pixels, so both edges fade alike.
-    (side(at - lo) * side(hi - 1 - at)) >> 8
+    // To the pixel's centre, so both edges fade alike.
+    (side(at - 2 * lo) * side(2 * (hi - 1) - at)) >> 8
 }
 
 /// Blend the light of a rectangle `at`, softened over `spread` pixels
@@ -67,24 +73,51 @@ pub(super) fn cast<S: Surface + ?Sized>(
     if most == 0 || at.is_empty() {
         return;
     }
-    let mut run = [Color::TRANSPARENT; RUN_LEN];
-    for y in area.top()..area.bottom() {
-        let down = reach(y, at.top(), at.bottom(), spread);
-        if down == 0 {
-            continue;
+    let alpha = |down: i32, across: i32| {
+        let a = (most * down * across) >> 16;
+        (a + a * (255 - a) * lift / (255 * 255)).clamp(0, 255) as u8
+    };
+    // From the outermost pixel lit, so a cell lies where it did whatever part
+    // of the light is being repainted.
+    let origin = (
+        at.left().saturating_sub(spread),
+        at.top().saturating_sub(spread),
+    );
+    let scale = (2 * spread as u32 / CELLS).max(1);
+    // The centre of a cell, as the half pixels `reach` counts in.
+    let centre = |origin: i32, cell: i32| 2 * origin + (2 * cell + 1) * scale as i32 - 1;
+    let row = |y: i32, x: i32, out: &mut [Cell]| {
+        let down = reach(centre(origin.1, y), at.top(), at.bottom(), spread);
+        for (x, cell) in (x..).zip(out) {
+            let across = reach(centre(origin.0, x), at.left(), at.right(), spread);
+            let a = alpha(down, across);
+            let part = |c: u8| ((u32::from(c) * u32::from(a) + 127) / 255) as u8;
+            *cell = [part(ink.r), part(ink.g), part(ink.b), a];
         }
-        let mut x = area.left();
-        while x < area.right() {
-            let count = ((area.right() - x) as usize).min(RUN_LEN);
-            for (i, slot) in run[..count].iter_mut().enumerate() {
-                let across = reach(x + i as i32, at.left(), at.right(), spread);
-                let a = (most * down * across) >> 16;
-                let a = a + a * (255 - a) * lift / (255 * 255);
-                *slot = Color::rgba(ink.r, ink.g, ink.b, a.clamp(0, 255) as u8);
+    };
+    if surface.draw_soft(&Soft::new(origin, scale, area, &row)) {
+        return;
+    }
+    let mut run = [Color::TRANSPARENT; RUN_LEN];
+    let mut x = area.left();
+    while x < area.right() {
+        let count = ((area.right() - x) as usize).min(RUN_LEN);
+        // The same for every row, and most of what a pixel costs.
+        let mut across = [0; RUN_LEN];
+        for (x, slot) in (x..).zip(&mut across[..count]) {
+            *slot = reach(2 * x, at.left(), at.right(), spread);
+        }
+        for y in area.top()..area.bottom() {
+            let down = reach(2 * y, at.top(), at.bottom(), spread);
+            if down == 0 {
+                continue;
+            }
+            for (slot, across) in run[..count].iter_mut().zip(across) {
+                *slot = Color::rgba(ink.r, ink.g, ink.b, alpha(down, across));
             }
             surface.blend_span(x, y, &run[..count]);
-            x += count as i32;
         }
+        x += count as i32;
     }
 }
 

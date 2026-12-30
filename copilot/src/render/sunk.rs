@@ -79,29 +79,59 @@ pub(super) fn sunk<S: Surface + ?Sized>(
         most
     };
 
-    let mut run = [Color::TRANSPARENT; RUN_LEN];
-    for y in area.top()..area.bottom() {
-        let down = shade(y - at.top(), top).max(shade(at.bottom() - 1 - y, bottom));
-        let mut x = area.left();
-        while x < area.right() {
-            let count = ((area.right() - x) as usize).min(RUN_LEN);
-            let mut any = false;
-            for (i, slot) in run[..count].iter_mut().enumerate() {
-                let px = x + i as i32;
-                let across = shade(px - at.left(), left).max(shade(at.right() - 1 - px, right));
-                let cover = down.max(across);
-                let shine = lit(px, y);
-                any |= cover > 0 || shine > 0;
-                *slot = if shine > 0 {
-                    Color::rgba(255, 255, 255, shine.min(255) as u8)
-                } else {
-                    ink(cover)
-                };
+    let down = |y: i32| shade(y - at.top(), top).max(shade(at.bottom() - 1 - y, bottom));
+    let ink_at = |x: i32, y: i32, down: i32| {
+        let shine = lit(x, y);
+        if shine > 0 {
+            return Color::rgba(255, 255, 255, shine.min(255) as u8);
+        }
+        let across = shade(x - at.left(), left).max(shade(at.right() - 1 - x, right));
+        ink(down.max(across))
+    };
+    // Between the sides' shades a row is one colour, and between the top's
+    // and the bottom's that colour is nothing: only the frame is worked out.
+    let (inner_left, inner_right) = (at.left() + deep, at.right() - deep);
+    let (inner_top, inner_bottom) = (at.top() + deep, at.bottom() - deep);
+    let sides = [
+        (area.left(), area.right().min(inner_left)),
+        (area.left().max(inner_right), area.right()),
+    ];
+    for (from, to) in sides {
+        // At most `RUN_LEN`, as deep as a shade ever is.
+        let count = (to - from).clamp(0, RUN_LEN as i32) as usize;
+        if count == 0 {
+            continue;
+        }
+        let mut run = [Color::TRANSPARENT; RUN_LEN];
+        let run = &mut run[..count];
+        // The rows between the top's shade and the bottom's are all alike.
+        let mut alike = false;
+        for y in area.top()..area.bottom() {
+            let between = y >= inner_top && y < inner_bottom;
+            if !(between && alike) {
+                let down = down(y);
+                for (x, slot) in (from..).zip(run.iter_mut()) {
+                    *slot = ink_at(x, y, down);
+                }
+                alike = between;
             }
-            if any {
-                surface.blend_span(x, y, &run[..count]);
+            if run.iter().any(|c| c.a != 0) {
+                surface.blend_span(from, y, run);
             }
-            x += count as i32;
+        }
+    }
+    let (from, to) = (area.left().max(inner_left), area.right().min(inner_right));
+    if from >= to {
+        return;
+    }
+    let ends = [
+        (area.top(), area.bottom().min(inner_top)),
+        (area.top().max(inner_bottom), area.bottom()),
+    ];
+    for y in ends.into_iter().flat_map(|(from, to)| from..to) {
+        let color = ink_at(from, y, down(y));
+        if color.a != 0 {
+            surface.blend_run(from, y, (to - from) as u32, color);
         }
     }
 }

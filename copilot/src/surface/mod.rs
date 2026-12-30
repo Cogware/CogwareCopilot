@@ -39,10 +39,12 @@ use crate::{Color, Rect, Size};
 pub mod caps;
 pub mod outline;
 pub mod primitive;
+pub mod soft;
 pub mod texture;
 
 pub use caps::Caps;
 pub use primitive::Primitive;
+pub use soft::Soft;
 pub use texture::TextureId;
 
 /// How a backend expects a pixel to be laid out in memory.
@@ -254,6 +256,14 @@ pub trait Surface {
         _color: Color,
         _antialias: bool,
     ) -> bool {
+        false
+    }
+
+    /// Blend a haze or a pool of light, returning whether the backend did.
+    ///
+    /// It is given as a few cells to be sampled between, which hardware does
+    /// in one quad and the renderer otherwise does a pixel at a time.
+    fn draw_soft(&mut self, _soft: &Soft<'_>) -> bool {
         false
     }
 
